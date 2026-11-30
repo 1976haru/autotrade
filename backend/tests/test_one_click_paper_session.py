@@ -444,3 +444,20 @@ def test_authenticated_desktop_reservation_succeeds(client, tmp_path, monkeypatc
     body = response.json()
     assert body["status"] == "SCHEDULED" and body["cancel_authorized"] is False
 
+
+def test_read_approval_snapshot_reports_db_record_without_recreating_file(db, tmp_path, monkeypatch):
+    from app.kis_paper.one_click_session import read_approval_snapshot
+
+    path = tmp_path / "approval.json"
+    monkeypatch.setenv("AUTOTRADE_PAPER_APPROVAL_FILE", str(path))
+    day = datetime.now(KST).date()
+    record = create_approval(
+        db=db, settings=settings(), risk=risk(), target_date=day.isoformat(),
+        actor="operator", explicit_ack=True,
+    )
+    path.unlink()
+    snapshot, verified = read_approval_snapshot(db)
+    assert verified is True
+    assert snapshot["limits"] == record["limits"]
+    assert snapshot["account_fingerprint"] == record["account_fingerprint"]
+    assert not path.exists()
