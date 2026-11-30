@@ -88,20 +88,50 @@ def eod_incident_block(db: Any, now: datetime, *, account_scope: str | None = No
 
     def unresolved(key: str) -> str | None:
         from app.db.models import MorningRecoveryVerification
+
+        # A verified *whole-account* flat reconciliation is a durable safety
+        # checkpoint. It resolves earlier incidents on this exact account,
+        # without deleting/changing any incident audit rows. Proofs are not
+        # restricted to the current trading date: otherwise the same incident
+        # would re-block BUY the morning after a successful recovery.
+        checkpoint_date: str | None = None
+        proofs = (db.query(MorningRecoveryVerification)
+                  .filter(MorningRecoveryVerification.account_key == key)
+                  .filter(MorningRecoveryVerification.recovery_date <= today)
+                  .filter(MorningRecoveryVerification.status == "VERIFIED")
+                  .filter(MorningRecoveryVerification.verified_at.is_not(None))
+                  .order_by(MorningRecoveryVerification.recovery_date.desc()).all())
+        zero_fields = (
+            "broker_managed_qty", "program_ledger_qty", "account_open_order_qty",
+            "program_open_buy_qty", "open_sell_qty", "unconfirmed_eod_qty",
+        )
+        for proof in proofs:
+            evidence = proof.summary or {}
+            if (evidence.get("last_reconcile_ok") is not True
+                    or not all(type(evidence.get(field)) is int and evidence[field] == 0
+                               for field in zero_fields)):
+                continue
+            verified_at = proof.verified_at
+            if verified_at.tzinfo is None:
+                verified_at = verified_at.replace(tzinfo=timezone.utc)
+            # Reject a future-dated proof or a proof attributed to another day.
+            if (verified_at > now.astimezone(timezone.utc)
+                    or to_kst(verified_at).date().isoformat() != proof.recovery_date):
+                continue
+            checkpoint_date = proof.recovery_date
+            break
+
         rows = (db.query(EodLiquidationState)
                 .filter(EodLiquidationState.trading_date < today)
                 .filter(EodLiquidationState.account_key == key)
                 .order_by(EodLiquidationState.trading_date.desc()))
         for row in rows:
+            # A later independently verified account-wide flat state resolves
+            # all earlier incidents, even if their historical state is still
+            # FLATTEN_INCOMPLETE. Never ignore an incident on/after checkpoint.
+            if checkpoint_date is not None and row.trading_date < checkpoint_date:
+                return None
             if row.state in _UNRESOLVED_STATES:
-                verified = (db.query(MorningRecoveryVerification)
-                            .filter_by(incident_date=str(row.trading_date),
-                                       recovery_date=today, account_key=key,
-                                       status="VERIFIED")
-                            .filter(MorningRecoveryVerification.verified_at.is_not(None))
-                            .first())
-                if verified is not None:
-                    continue
                 return str(row.trading_date)
             if (row.state == "FLAT_CONFIRMED" and row.last_reconcile_ok
                     and row.final_verdict_at is not None
