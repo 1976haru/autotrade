@@ -154,7 +154,7 @@ def _db_record(db: Any, *, target_date: str | None = None,
     return value
 
 
-def _load_checked(db: Any | None = None) -> tuple[dict[str, Any] | None, bool]:
+def _load_checked(db: Any | None = None, *, persist: bool = True) -> tuple[dict[str, Any] | None, bool]:
     """(기록, DB 확인 성공 여부). 파일 + 운영 DB 를 함께 읽어 더 제한적인 기록을 만든다."""
     file_record = _read_file_record()
     own = None
@@ -171,14 +171,14 @@ def _load_checked(db: Any | None = None) -> tuple[dict[str, Any] | None, bool]:
                     fingerprint=str(file_record.get("account_fingerprint", "")),
                 )
                 merged = _merge_restrictive(file_record, db_rec)
-                if merged != file_record:
+                if persist and merged != file_record:
                     try:
                         _write_atomic(merged)
                     except OSError:
                         pass
                 return merged, True
             value = _db_record(session)
-            if value:
+            if persist and value:
                 try:
                     _write_atomic(value)
                 except OSError:
@@ -203,6 +203,11 @@ def load_approval(db: Any | None = None) -> dict[str, Any] | None:
       ``authorize_order``)는 이 경우 차단한다 (``_load_checked`` 의 검증 플래그).
     """
     return _load_checked(db)[0]
+
+
+def read_approval_snapshot(db: Any) -> tuple[dict[str, Any] | None, bool]:
+    """Read the merged approval and DB verification flag without changing its file."""
+    return _load_checked(db, persist=False)
 
 
 def _db_verified(db: Any | None, record: dict[str, Any] | None) -> bool:

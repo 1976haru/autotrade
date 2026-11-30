@@ -178,3 +178,26 @@ describe("IntradaySessionPanel (INTRADAY-FLAT-BY-CLOSE-V1)", () => {
     expect(summarizeEodProgress({})).toEqual({ symbols: 0, heldQty: 0, openQty: 0, submitted: 0, filledQty: 0, unmanaged: 0 });
   });
 });
+
+it("shows a naive database recovery timestamp as Korean time and labels it historical", async () => {
+  const d = { ...base, morning_recovery: {
+    status: "VERIFIED", recovery_date: "2026-11-30", verified_at: "2026-11-30T02:34:11",
+    summary: { last_balance_confirmed_at: "2026-11-30T02:34:53Z", last_reconcile_ok: true,
+      account_open_order_qty: 0 },
+  } };
+  const { getByTestId } = render(<IntradaySessionPanel api={api(d)} pollMs={60_000} />);
+  await waitFor(() => expect(getByTestId("isp-morning-recovery").textContent)
+    .toContain("2026-11-30 11:34:11 KST"));
+  expect(getByTestId("isp-morning-recovery").textContent).toContain("복구 당시 잔고 확인");
+});
+
+it("presents the configured, approved and exposure limits separately", async () => {
+  const d = { ...base, paper_buy_limits: { configured_daily_krw: 30_000_000,
+    approved_daily_krw: 20_000_000, effective_daily_krw: 20_000_000,
+    total_budget_krw: 20_000_000, max_order_krw: 1_000_000, remaining_buy_count: 10 } };
+  const { getByTestId } = render(<IntradaySessionPanel api={api(d)} pollMs={60_000} />);
+  await waitFor(() => expect(getByTestId("isp-paper-buy-limits").textContent)
+    .toContain("설정 일일 한도 30,000,000원"));
+  expect(getByTestId("isp-paper-buy-limits").textContent).toContain("승인 일일 한도 20,000,000원");
+  expect(getByTestId("isp-paper-buy-limits").textContent).toContain("남은 일일 BUY 횟수 10");
+});

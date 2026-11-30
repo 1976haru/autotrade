@@ -612,6 +612,40 @@ def get_kis_paper_eod_status(db: Session = Depends(get_db)) -> dict:
             "reason_code": "RECOVERY_STATUS_UNAVAILABLE",
             "is_live_authorization": False,
         }
+    if out.get("broker_label") == "KIS_PAPER":
+        from app.core.runtime_config import effective_daily_buy_limit
+        from app.kis_paper.auto_executor import _today_kis_paper_order_count
+        from app.kis_paper.one_click_session import account_fingerprint, public_status, read_approval_snapshot
+        from app.kis_paper.order_limits import resolve_kis_paper_order_limits
+
+        settings = get_settings()
+        now = datetime.now(timezone.utc)
+        limits = resolve_kis_paper_order_limits(settings)
+        record, verified = read_approval_snapshot(db)
+        approval = public_status(record) if record else {"status": "NONE"}
+        approved = approval.get("limits") or {}
+        current = (
+            verified
+            and approval.get("target_date") == out.get("trading_date")
+            and approval.get("account_fingerprint")
+            == account_fingerprint(settings.kis_account_no, settings.kis_product_code)
+            and approval.get("status") in {"SCHEDULED", "ACTIVE", "EXIT_ONLY"}
+        )
+        purchases = {
+            "configured_daily_krw": effective_daily_buy_limit(),
+            "approval_status": approval.get("status"),
+        }
+        fields = ("daily_buy_krw", "total_budget_krw", "max_order_krw", "daily_buy_count")
+        if current and all(type(approved.get(field)) is int and approved[field] >= 0 for field in fields):
+            purchases.update(
+                approved_daily_krw=int(approved["daily_buy_krw"]),
+                effective_daily_krw=min(limits.daily_buy_krw, int(approved["daily_buy_krw"])),
+                total_budget_krw=min(limits.total_budget_krw, int(approved["total_budget_krw"])),
+                max_order_krw=min(limits.max_order_krw, int(approved["max_order_krw"])),
+                remaining_buy_count=max(0, min(limits.daily_buy_count, int(approved["daily_buy_count"]))
+                                        - _today_kis_paper_order_count(db, now)),
+            )
+        out["paper_buy_limits"] = purchases
     out["notice"] = (
         "정상 종일 운용은 백엔드 상시 서비스(background driver)가 수행합니다. "
         "설정 화면의 quick(3틱)/slow(20틱) 시험은 단발 점검이며 종일 운용이 아닙니다. "
