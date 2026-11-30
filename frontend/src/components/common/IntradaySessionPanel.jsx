@@ -181,6 +181,9 @@ export function IntradaySessionPanel({ api = backendApi, pollMs = EOD_POLL_MS, o
 
       {limits && (
         <div className="isp-grid" data-testid="isp-paper-buy-limits">
+          <span>승인 상태 {limits.approval_status || "—"}
+            {limits.approval_buy_block_reason ? ` (${limits.approval_buy_block_reason})` : ""}
+          </span>
           <span>설정 일일 한도 {krw(limits.configured_daily_krw)}</span>
           <span>승인 일일 한도 {krw(limits.approved_daily_krw)}</span>
           <span>실효 일일 한도 {krw(limits.effective_daily_krw)}</span>

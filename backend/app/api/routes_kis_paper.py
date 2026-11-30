@@ -612,13 +612,15 @@ def get_kis_paper_eod_status(db: Session = Depends(get_db)) -> dict:
             "reason_code": "RECOVERY_STATUS_UNAVAILABLE",
             "is_live_authorization": False,
         }
-    if out.get("broker_label") == "KIS_PAPER":
+    from app.kis_paper.account_scope import current_account_scope
+
+    settings = get_settings()
+    if out.get("kis_is_paper") and not out.get("enable_live_trading") and current_account_scope(settings):
         from app.core.runtime_config import effective_daily_buy_limit
         from app.kis_paper.auto_executor import _today_kis_paper_order_count
         from app.kis_paper.one_click_session import account_fingerprint, public_status, read_approval_snapshot
         from app.kis_paper.order_limits import resolve_kis_paper_order_limits
 
-        settings = get_settings()
         now = datetime.now(timezone.utc)
         limits = resolve_kis_paper_order_limits(settings)
         record, verified = read_approval_snapshot(db)
@@ -635,6 +637,8 @@ def get_kis_paper_eod_status(db: Session = Depends(get_db)) -> dict:
             "configured_daily_krw": effective_daily_buy_limit(),
             "approval_status": approval.get("status"),
         }
+        if current:
+            purchases["approval_buy_block_reason"] = approval.get("buy_block_reason")
         fields = ("daily_buy_krw", "total_budget_krw", "max_order_krw", "daily_buy_count")
         if current and all(type(approved.get(field)) is int and approved[field] >= 0 for field in fields):
             purchases.update(
