@@ -615,16 +615,18 @@ def get_kis_paper_eod_status(db: Session = Depends(get_db)) -> dict:
     if out.get("broker_label") == "KIS_PAPER":
         from app.core.runtime_config import effective_daily_buy_limit
         from app.kis_paper.auto_executor import _today_kis_paper_order_count
-        from app.kis_paper.one_click_session import account_fingerprint, load_approval, public_status
+        from app.kis_paper.one_click_session import account_fingerprint, public_status, read_approval_snapshot
         from app.kis_paper.order_limits import resolve_kis_paper_order_limits
 
         settings = get_settings()
         now = datetime.now(timezone.utc)
         limits = resolve_kis_paper_order_limits(settings)
-        approval = public_status(load_approval(db))
+        record, verified = read_approval_snapshot(db)
+        approval = public_status(record) if record else {"status": "NONE"}
         approved = approval.get("limits") or {}
         current = (
-            approval.get("target_date") == out.get("trading_date")
+            verified
+            and approval.get("target_date") == out.get("trading_date")
             and approval.get("account_fingerprint")
             == account_fingerprint(settings.kis_account_no, settings.kis_product_code)
             and approval.get("status") in {"SCHEDULED", "ACTIVE", "EXIT_ONLY"}
