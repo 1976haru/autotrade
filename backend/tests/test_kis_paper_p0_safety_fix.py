@@ -721,3 +721,42 @@ def test_rust_instance_id_sanitized_before_header():
     assert "sanitize_instance_id" in g
     san = src.split("fn sanitize_instance_id(", 1)[1].split("\n}\n", 1)[0]
     assert "is_ascii_alphanumeric" in san
+
+def test_paper_limits_visible_for_exit_only_after_restart(client, monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.api import routes_kis_paper
+    from app.core import runtime_config
+    from app.core.config import Settings
+    from app.kis_paper import eod_liquidation, one_click_session
+
+    settings = Settings(default_mode="PAPER", kis_is_paper=True, enable_live_trading=False,
+                        kis_account_no="1234567801")
+    now = datetime.now(timezone.utc)
+    date = now.astimezone(one_click_session.KST).date().isoformat()
+    record = {
+        "status": "EXIT_ONLY", "target_date": date,
+        "expires_at": (now + timedelta(days=1)).isoformat(),
+        "account_fingerprint": one_click_session.account_fingerprint(settings.kis_account_no),
+        "limits": {"daily_buy_krw": 20_000_000, "total_budget_krw": 20_000_000,
+                   "max_order_krw": 1_000_000, "daily_buy_count": 10},
+        "buy_blocked": True, "buy_block_reason": "RESTART_REAPPROVAL_REQUIRED",
+    }
+    monkeypatch.setattr(routes_kis_paper, "get_settings", lambda: settings)
+    monkeypatch.setattr(eod_liquidation, "eod_status", lambda db: {
+        "trading_date": date, "broker_label": "VIRTUAL/MOCK",
+        "kis_is_paper": True, "enable_live_trading": False,
+    })
+    monkeypatch.setattr(runtime_config, "effective_daily_buy_limit", lambda: 30_000_000)
+    monkeypatch.setattr(runtime_config, "effective_total_paper_budget", lambda: 20_000_000)
+    monkeypatch.setattr(runtime_config, "effective_per_stock_budget", lambda: 1_000_000)
+    monkeypatch.setattr(one_click_session, "read_approval_snapshot", lambda db: (record, True))
+    response = client.get("/api/kis-paper/eod/status")
+    assert response.status_code == 200
+    limits = response.json()["paper_buy_limits"]
+    assert limits["approval_status"] == "EXIT_ONLY"
+    assert limits["approval_buy_block_reason"] == "RESTART_REAPPROVAL_REQUIRED"
+    assert limits["configured_daily_krw"] == 30_000_000
+    assert limits["approved_daily_krw"] == limits["effective_daily_krw"] == 20_000_000
+    assert limits["total_budget_krw"] == 20_000_000
+    assert limits["max_order_krw"] == 1_000_000
