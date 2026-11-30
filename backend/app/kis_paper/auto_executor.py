@@ -306,6 +306,7 @@ async def execute_kis_paper_auto_order(
     now: datetime | None = None,
     record: bool = True,
     chain_id: str | None = None,
+    recovery_lease: tuple[int, str] | None = None,
 ) -> KisPaperAutoResult:
     """KIS 모의 자동주문 1건 실행 — 게이트 통과 시 route_order 로 위임.
 
@@ -359,6 +360,7 @@ async def execute_kis_paper_auto_order(
     # order requires a date/account-bound approval and fresh read-only KIS
     # preflight; a config switch must never bypass this. FakeBroker tests and
     # internal simulation remain usable without an operator KIS approval.
+    recovery = str(decision.order_purpose or "").strip().upper() == "MORNING_RECOVERY_EXIT"
     if perm.allowed:
         try:
             from dataclasses import replace
@@ -372,7 +374,7 @@ async def execute_kis_paper_auto_order(
             is_real_kis_paper_adapter = (
                 isinstance(broker, KisBrokerAdapter) and bool(broker.is_paper)
             )
-            if is_real_kis_paper_adapter and (not perm.dry_run or approval_present):
+            if recovery or (is_real_kis_paper_adapter and (not perm.dry_run or approval_present)):
                 approved, approval_reason = await authorize_order(
                     db=db, settings=settings, broker=broker, risk=risk,
                     side=str(decision.side), symbol=str(decision.symbol),
@@ -380,6 +382,7 @@ async def execute_kis_paper_auto_order(
                     notional_krw=int(decision.notional_krw or 0),
                     daily_order_count=int(daily_count),
                     order_purpose=str(getattr(decision, "order_purpose", "") or ""),
+                    **({"recovery_lease": recovery_lease} if recovery else {}),
                 )
                 if approved:
                     perm = replace(perm, dry_run=False)
@@ -501,7 +504,8 @@ async def execute_kis_paper_auto_order(
 
     # 1. 게이트 차단.
     if not perm.allowed:
-        return _finish(perm.reason_code, perm.reason_message)
+        code = perm.reason_message if recovery_lease and perm.reason_code == "ONE_CLICK_PAPER_BLOCKED" else perm.reason_code
+        return _finish(code, perm.reason_message)
 
     # 2. dry_run → KIS API 호출 없이 통과 검증만.
     if perm.dry_run:
@@ -545,6 +549,8 @@ async def execute_kis_paper_auto_order(
         #   재검증하도록 now 전달 (route_order 가 받는 경우만 — 테스트 fake 호환).
         if _accepts_kwarg(route_order_fn, "now"):
             route_kwargs["now"] = now
+        if recovery:
+            route_kwargs["recovery_lease"] = recovery_lease
         routing = await route_order_fn(**route_kwargs)
     except Exception as exc:  # noqa: BLE001 — 주문 흐름이 죽지 않게.
         _log.warning("[kis-paper-auto] route_order raised: %s: %s",
@@ -565,6 +571,11 @@ async def execute_kis_paper_auto_order(
     decision_val = routing.decision
     if decision_val == RiskDecision.APPROVED:
         executed = bool(getattr(audit, "executed", False))
+        if recovery and order_status == "REJECTED":
+            return _finish(
+                "KIS_PAPER_BROKER_REJECTED", getattr(audit, "message", None) or "REJECTED",
+                order_status=order_status, audit_id=audit.id, broker_order_sent=executed,
+            )
         return _finish(
             KIS_PAPER_SUBMITTED if executed else KIS_PAPER_ERROR,
             ("KIS 모의투자 주문 전송 완료 (실제 돈 0원)." if executed

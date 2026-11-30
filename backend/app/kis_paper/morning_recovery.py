@@ -10,13 +10,15 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from typing import Any, Callable
+from uuid import uuid4
 
 from sqlalchemy import or_, update
 from sqlalchemy.exc import IntegrityError
 
 from app.kis_paper.eod_liquidation import (
-    EodState, _broker_is_kis_paper, _naive_utc, _submit_sells, eod_account_key,
+    EodState, _broker_is_kis_paper, _eod_audit_rows, _naive_utc, _submit_sells, eod_account_key,
     get_state_row, reconcile,
 )
 from app.scheduler.intraday_session import CalendarStatus, IntradayPhase, IntradayPolicy
@@ -75,7 +77,7 @@ def _persist(db: Any, row: Any, *, status: str, now: datetime,
     row.updated_at = _naive_utc(now)
     row.reason_code = reason
     if summary is not None:
-        row.summary = summary
+        row.summary = {**(row.summary or {}), **summary}
     row.verified_at = _naive_utc(now) if verified else None
     db.commit()
 
@@ -130,6 +132,30 @@ def _incident_baseline(db: Any, key: str) -> tuple[Any | None, str | None]:
     return incident, None
 
 
+def recovery_exit_authorized(db: Any, *, settings: Any, broker: Any, now: datetime,
+                             symbol: str, quantity: int,
+                             lease: tuple[int, str] | None) -> bool:
+    from app.db.models import MorningRecoveryVerification
+    from app.kis_paper.account_scope import account_scope_for_broker, current_account_scope
+
+    key = current_account_scope(settings)
+    if not lease or not key or account_scope_for_broker(broker) != key:
+        return False
+    local = to_kst(now)
+    policy = IntradayPolicy.from_settings(settings)
+    if (local.date().isoformat() != RECOVERY_DATE
+            or policy.phase(now) != IntradayPhase.ENTRY_OPEN
+            or not policy.exit_window_open(now, forced=False, allow_closing_auction=False)
+            or not 0 < quantity <= INCIDENT_HOLDINGS.get(symbol, 0)):
+        return False
+    row_id, owner = lease
+    row = db.query(MorningRecoveryVerification).filter_by(
+        id=row_id, incident_date=INCIDENT_DATE, recovery_date=RECOVERY_DATE,
+        account_key=key, lease_owner=owner, status="RUNNING",
+    ).populate_existing().first()
+    return bool(row and row.lease_expires_at and row.lease_expires_at > _naive_utc(now))
+
+
 async def run_morning_recovery_step(
     *, now: datetime | None = None, settings: Any = None,
     session_factory: Callable[[], Any] | None = None, broker: Any = None,
@@ -146,6 +172,7 @@ async def run_morning_recovery_step(
 async def _run_locked(*, now, settings, session_factory, broker, risk,
                       route_order_fn, broker_is_kis_paper) -> dict[str, Any]:
     now = now or datetime.now(timezone.utc)
+    step_started = monotonic()
     if settings is None:
         from app.core.config import get_settings
         settings = get_settings()
@@ -171,7 +198,8 @@ async def _run_locked(*, now, settings, session_factory, broker, risk,
         session_factory = SessionLocal
     db = session_factory()
     row = None
-    owner = f"morning-recovery:{__import__('os').getpid()}"
+    owner = f"morning-recovery:{uuid4().hex}"
+    lease_acquired = False
     try:
         from app.kis_paper.account_scope import current_account_scope
         key = current_account_scope()
@@ -221,11 +249,34 @@ async def _run_locked(*, now, settings, session_factory, broker, risk,
                         ttl=int(getattr(settings, "ai_paper_tick_interval_seconds", 30) or 30) * 2):
             return {**base, "status": row.status, "reason_code": "RECOVERY_LEASE_HELD"}
 
+        lease_acquired = True
+        _persist(db, row, status="RUNNING", now=now)
+        prior_unresolved = [
+            r for r in _eod_audit_rows(db, INCIDENT_DATE)
+            if r.decision == "APPROVED" and r.broker_status != "REJECTED"
+            and (not r.broker_order_id or int(r.filled_quantity or 0) < r.quantity)
+        ]
+        if prior_unresolved:
+            prior_orders = await broker.list_today_orders(kst_date=INCIDENT_DATE.replace("-", ""))
+            settled = {(o["odno"], o["symbol"]): int(o.get("filled", 0) or 0)
+                       for o in prior_orders
+                       if o.get("side") == "SELL" and o.get("remaining") == 0}
+            if any(settled.get((r.broker_order_id, r.symbol), r.quantity + 1)
+                   > int(r.filled_quantity or 0) for r in prior_unresolved):
+                code = "RECOVERY_PRIOR_ORDER_OUTCOME_UNKNOWN"
+                _persist(db, row, status="BLOCKED", now=now, reason=code)
+                return {**base, "status": "BLOCKED", "reason_code": code}
         rec = await reconcile(db, broker, trading_date=RECOVERY_DATE)
         if not rec.ok:
             _persist(db, row, status="BLOCKED", now=now, reason=rec.error_code,
                      summary={"last_reconcile_ok": False})
             return {**base, "status": "BLOCKED", "reason_code": rec.error_code}
+        observation = {
+            "last_reconcile_ok": True,
+            "last_balance_confirmed_at": datetime.now(timezone.utc).isoformat(),
+            "account_open_order_qty": rec.totals.get("account_open_order_qty"),
+            "symbols": rec.symbols,
+        }
         symbols = rec.symbols
         unexpected = {s: int(v.get("managed_qty", 0) or 0) for s, v in symbols.items()
                       if int(v.get("managed_qty", 0) or 0) > 0 and s not in INCIDENT_HOLDINGS}
@@ -238,27 +289,18 @@ async def _run_locked(*, now, settings, session_factory, broker, risk,
                        "incident_symbol_ledger": oversized}
             _persist(db, row, status="BLOCKED", now=now, reason=code, summary=summary)
             return {**base, "status": "BLOCKED", "reason_code": code, "summary": summary}
-        target_by_symbol = row.summary.get("target_ledger_qty_by_symbol") if row.summary else None
-        if not isinstance(target_by_symbol, dict):
-            target_by_symbol = {
-                sym: min(INCIDENT_HOLDINGS[sym],
-                         int((symbols.get(sym) or {}).get("bot_net", 0) or 0))
-                for sym in INCIDENT_HOLDINGS
-            }
-            row.summary = {**(row.summary or {}),
-                           "target_ledger_qty_by_symbol": target_by_symbol}
-            db.commit()
+        target_by_symbol = dict(INCIDENT_HOLDINGS)
         if rec.program_open_buys or int(rec.totals.get("unconfirmed_eod_qty", 0) or 0):
             code = "RECOVERY_OPEN_OR_UNKNOWN_PROGRAM_ORDER"
             _persist(db, row, status="WAITING", now=now, reason=code,
-                     summary={"program_open_buys": rec.program_open_buys,
+                     summary={**observation, "program_open_buys": rec.program_open_buys,
                               "totals": rec.totals})
             return {**base, "status": "WAITING", "reason_code": code,
                     "summary": {"totals": rec.totals}}
         if int(rec.totals.get("account_open_order_qty", 0) or 0) > 0:
             code = "RECOVERY_ACCOUNT_OPEN_ORDERS_PRESENT"
             _persist(db, row, status="WAITING", now=now, reason=code,
-                     summary={"totals": rec.totals})
+                     summary={**observation, "totals": rec.totals})
             return {**base, "status": "WAITING", "reason_code": code,
                     "summary": {"totals": rec.totals}}
 
@@ -267,16 +309,24 @@ async def _run_locked(*, now, settings, session_factory, broker, risk,
             info["managed_qty"] = min(int(info.get("managed_qty", 0) or 0), INCIDENT_HOLDINGS[sym])
         pending = sum(int(v.get("managed_qty", 0) or 0) for v in active.values())
         submitted = 0
+        attempt_summary = {}
+        attempts = dict((row.summary or {}).get("last_sell_by_symbol") or {})
         if pending:
             rec.symbols = active
             max_attempts = max(1, int(getattr(settings, "kis_paper_eod_max_attempts_per_symbol", 3) or 3))
             submitted = await _submit_sells(
-                db, rec=rec, summary={}, settings=settings, broker=broker, risk=risk,
-                route_order_fn=route_order_fn, now=now, trading_date=RECOVERY_DATE,
+                db, rec=rec, summary=attempt_summary, settings=settings, broker=broker, risk=risk,
+                route_order_fn=route_order_fn,
+                now=now + timedelta(seconds=monotonic() - step_started), trading_date=RECOVERY_DATE,
                 max_attempts=max_attempts, dry_run=False,
                 broker_is_kis_paper=True, credentials_present=None,
                 emergency=bool(getattr(risk, "emergency_stop", False)), max_symbols=1,
+                recovery_lease=(row.id, owner),
             )
+            attempts.update({s: info["last_result"] for s, info in active.items()
+                             if "last_result" in info})
+            row.summary = {**(row.summary or {}), "last_sell_by_symbol": attempts}
+            db.commit()
             # Always reconcile after the attempt. An accepted order is not proof
             # of a fill; an unknown result is persisted and blocks retries.
             rec = await reconcile(db, broker, trading_date=RECOVERY_DATE)
@@ -288,6 +338,8 @@ async def _run_locked(*, now, settings, session_factory, broker, risk,
                         "orders_submitted_this_step": submitted}
 
         evidence = {
+            "last_balance_confirmed_at": datetime.now(timezone.utc).isoformat(),
+            "last_sell_by_symbol": attempts,
             "last_reconcile_ok": bool(rec.ok),
             "broker_managed_qty": int(rec.totals.get("managed_qty", 0) or 0),
             "program_ledger_qty": int(rec.totals.get("ledger_qty", 0) or 0),
@@ -299,11 +351,14 @@ async def _run_locked(*, now, settings, session_factory, broker, risk,
             "target_ledger_qty_by_symbol": target_by_symbol,
             "recovery_filled_qty_by_symbol": {
                 s: sum(int(o.get("filled", 0) or 0)
-                       for o in ((rec.symbols.get(s) or {}).get("eod_orders") or []))
+                       for o in ((rec.symbols.get(s) or {}).get("eod_orders") or [])
+                       if o.get("visible_at_kis", True))
                 for s in INCIDENT_HOLDINGS
             },
             "symbols": {s: {"managed_qty": int((rec.symbols.get(s) or {}).get("managed_qty", 0) or 0),
                              "kis_hldg": int((rec.symbols.get(s) or {}).get("kis_hldg", 0) or 0),
+                             "open_sell_qty": int((rec.symbols.get(s) or {}).get("open_sell_qty", 0) or 0),
+                             "eod_orders": (rec.symbols.get(s) or {}).get("eod_orders", []),
                              "bot_net": int((rec.symbols.get(s) or {}).get("bot_net", 0) or 0)}
                         for s in INCIDENT_HOLDINGS},
         }
@@ -327,7 +382,7 @@ async def _run_locked(*, now, settings, session_factory, broker, risk,
                     "verified_at": now.isoformat(), "summary": evidence,
                     "buy_blocked": False,
                     "orders_submitted_this_step": submitted}
-        code = "RECOVERY_AWAITING_FILLS_OR_RECONCILIATION"
+        code = attempt_summary.get("last_failure_code") or "RECOVERY_AWAITING_FILLS_OR_RECONCILIATION"
         _persist(db, row, status="WAITING", now=now, reason=code, summary=evidence)
         return {**base, "status": "WAITING", "reason_code": code, "summary": evidence,
                 "orders_submitted_this_step": submitted,
@@ -345,9 +400,14 @@ async def _run_locked(*, now, settings, session_factory, broker, risk,
                 "reason_code": f"RECOVERY_STEP_ERROR:{type(exc).__name__}"}
     finally:
         try:
-            if row is not None and row.lease_owner == owner:
-                row.lease_owner = None
-                row.lease_expires_at = None
+            if lease_acquired:
+                from app.db.models import MorningRecoveryVerification
+                db.execute(
+                    update(MorningRecoveryVerification)
+                    .where(MorningRecoveryVerification.id == row.id,
+                           MorningRecoveryVerification.lease_owner == owner)
+                    .values(lease_owner=None, lease_expires_at=None)
+                )
                 db.commit()
         except Exception:  # noqa: BLE001
             db.rollback()

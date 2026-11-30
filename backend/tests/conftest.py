@@ -99,6 +99,7 @@ def _fake_paper_operator_approval_for_non_auth_tests(request, monkeypatch):
     module_name = request.module.__name__.rsplit(".", 1)[-1]
     if module_name in {
         "test_one_click_paper_session",
+        "test_morning_recovery",
         "test_kis_paper_auto_trading_pipeline",
         "test_kis_paper_v22_multisymbol_integration",
         "test_autopaper_start_readiness",

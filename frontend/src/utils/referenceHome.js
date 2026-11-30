@@ -232,7 +232,7 @@ export function livePanelLine(entry, nameOf = resolveSymbolName) {
   const submitted = !!entry.paper_order_id
     || fill === "PAPER_FILLED" || fill === "PAPER_PENDING";
 
-  const reasonKo = _reasonKo(entry);
+  const reasonKo = _reasonKo(entry) || entry?.reason_code;
   let text;
   if (blocked) {
     // U7: 리스크 차단도 구체 사유가 있으면 함께.

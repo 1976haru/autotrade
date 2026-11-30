@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { act, render, fireEvent, cleanup, waitFor } from "@testing-library/react";
 
 import { AgentDashboard } from "./AgentDashboard";
 
@@ -83,4 +83,21 @@ describe("AgentDashboard (AG6/AG7)", () => {
     fireEvent.click(getByTestId("agent-tab-weekly"));
     await waitFor(() => expect(full.agentFunnel).toHaveBeenCalledWith({ period: "weekly" }));
   });
+});
+
+it("refreshes the daily funnel when the KST date changes on an open screen", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-11-29T23:59:50+09:00"));
+    const api = { ...empty, agentFunnel: vi.fn(async () => ({ no_data: true })) };
+    render(<AgentDashboard api={api} />);
+    await act(async () => {});
+    expect(api.agentFunnel).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(api.agentFunnel).toHaveBeenCalledTimes(2);
+    expect(api.agentFunnel).toHaveBeenLastCalledWith({ period: "daily" });
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
 });

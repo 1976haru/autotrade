@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { backendApi } from "../../services/backend/client";
 import { fmtKRW } from "../../utils/format";
@@ -10,6 +10,8 @@ const TABS = [
   { key: "weekly", label: "주" },
   { key: "monthly", label: "월" },
 ];
+const kstDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" });
+const todayKst = () => kstDate.format(new Date());
 const TECH_KO = { ORB: "ORB", MOMENTUM: "모멘텀", VWAP: "VWAP", GAP: "갭" };
 const REASON_KO = {
   LOW_CONFIDENCE: "확신 부족", LOW_QUALITY_SCORE: "품질 부족",
@@ -27,16 +29,21 @@ const Bar = ({ pct, color }) => (
 
 export function AgentDashboard({ api = backendApi }) {
   const [period, setPeriod] = useState("daily");
+  const [day, setDay] = useState(todayKst);
   const [d, setD] = useState({});
   const [loading, setLoading] = useState(false);
 
+  const loadSequence = useRef(0);
   const load = useCallback(async () => {
+    const request = ++loadSequence.current;
     setLoading(true);
     const [funnel, tech, cal, shadow, learning] = await Promise.allSettled([
       api.agentFunnel({ period }), api.performanceByTechnique({ period }),
       api.agentCalibration({ period }), api.agentShadow({ period }), api.agentLearning({ period }),
     ]);
+    if (request !== loadSequence.current) return;
     setD({
+      period, day,
       funnel: funnel.status === "fulfilled" ? funnel.value : null,
       tech: tech.status === "fulfilled" ? tech.value : null,
       cal: cal.status === "fulfilled" ? cal.value : null,
@@ -44,11 +51,15 @@ export function AgentDashboard({ api = backendApi }) {
       learning: learning.status === "fulfilled" ? learning.value : null,
     });
     setLoading(false);
-  }, [api, period]);
+  }, [api, period, day]);
 
+  useEffect(() => {
+    const timer = setInterval(() => setDay(todayKst()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   useEffect(() => { load(); }, [load]); // 탭 진입/period 변경 시만(폴링 아님)
 
-  const { funnel, tech, cal, shadow, learning } = d;
+  const { funnel, tech, cal, shadow, learning } = d.period === period && d.day === day ? d : {};
   const maxStage = Math.max(1, ...(funnel?.stages || []).map((s) => s.count));
   const maxTech = Math.max(1, ...((tech?.techniques || []).map((t) => Math.abs(t.net_contribution_krw || 0))));
 
@@ -71,7 +82,10 @@ export function AgentDashboard({ api = backendApi }) {
 
       {/* 1. 결정 깔때기 */}
       <div data-testid="agent-funnel" style={sec}>
-        <div style={secTitle}>결정 깔때기</div>
+        <div style={secTitle}>결정 깔때기 {funnel?.period_start_kst && (
+          <small>{funnel.period_start_kst}{funnel.period_end_kst !== funnel.period_start_kst
+            ? ` ~ ${funnel.period_end_kst}` : ""} KST</small>
+        )}</div>
         {(!funnel || funnel.no_data) ? <Empty testid="agent-funnel-empty" /> : (funnel?.stages || []).map((s, i) => {
           const drop = (funnel?.drops || [])[i - 1];
           return (

@@ -186,3 +186,175 @@ def test_live_or_virtual_mode_never_sends_recovery_order(factory, monkeypatch):
     ))
     assert virtual["reason_code"] == "RECOVERY_PAPER_ORDER_PATH_NOT_ARMED"
     assert submitted == []
+
+@pytest.mark.parametrize("minute", [5, 42])
+@pytest.mark.parametrize("scenario", ["FILLED", "LOST", "LEVEL_1", "LEVEL_2", "LEVEL_3", "LIVE"])
+def test_recovery_orders_through_real_paper_route(factory, monkeypatch, minute, scenario):
+    from app.brokers.base import Balance, OrderResult, OrderStatus, Position, Quote
+    from app.brokers.kis import KisBrokerAdapter
+    from app.core.config import Settings
+    from app.db.models import OrderAuditLog
+    from app.kis_paper import account_scope, one_click_session as ocs
+    from app.kis_paper.auto_executor import KisPaperAutoDecision, execute_kis_paper_auto_order
+    from app.execution.order_router import route_order
+    from app.risk.risk_manager import RiskManager, RiskPolicy
+    from app.risk.emergency_stop import KillSwitchLevel, apply_kill_switch_to_risk
+
+    account = "1234567801"
+    scope = account_scope.account_id_for(account)
+    now = MONDAY.replace(minute=minute)
+    settings = Settings(
+        default_mode="PAPER", kis_account_no=account, kis_app_key="test-key",
+        kis_app_secret="test-secret", kis_is_paper=True, enable_live_trading=scenario == "LIVE",
+        enable_kis_paper_auto_trading=True, kis_paper_auto_order_dry_run=False,
+        use_real_tick_runner=True, market_data_provider="kis", kis_paper_fill_polling=True,
+    )
+    monkeypatch.setattr(account_scope, "current_account_scope", lambda settings=None: scope)
+    approval = {
+        "status": "EXIT_ONLY", "target_date": mr.RECOVERY_DATE,
+        "expires_at": now.replace(hour=16).isoformat(), "allowed_sides": ["SELL"],
+        "account_fingerprint": ocs.account_fingerprint(account),
+        "limits": {"max_order_krw": 1_000_000, "total_budget_krw": 20_000_000},
+    }
+    monkeypatch.setattr(ocs, "load_approval", lambda db=None: approval.copy())
+    monkeypatch.setattr(ocs, "_write_atomic", lambda record: None)
+
+    class SessionClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(ocs, "datetime", SessionClock)
+    record_incident(factory)
+    with factory() as db:
+        db.query(EodLiquidationState).one().account_key = scope
+        for symbol, quantity in mr.INCIDENT_HOLDINGS.items():
+            db.add(OrderAuditLog(
+                mode="PAPER", account_id=scope, symbol=symbol, side="BUY", quantity=quantity,
+                order_type="MARKET", latest_price=10_000, decision="APPROVED", reasons=[],
+                executed=True, broker_order_id=f"prior-{symbol}", broker_status="FILLED",
+                filled_quantity=quantity, avg_fill_price=10_000, trade_reason="kis_paper_auto",
+                created_at=now - timedelta(days=3),
+            ))
+        for n in range(1, 4):
+            db.add(OrderAuditLog(
+                mode="PAPER", account_id=scope, symbol="001740", side="SELL", quantity=155,
+                order_type="MARKET", latest_price=10000, decision="REJECTED", reasons=["PRE_ROUTE_BLOCK"],
+                executed=False, client_order_id=f"eod-d20261130-s001740-n{n}", created_at=now,
+            ))
+        db.commit()
+
+    class Broker(KisBrokerAdapter):
+        def __init__(self):
+            super().__init__(app_key="test", app_secret="test", account_no=account, is_paper=True)
+            self.holdings = {**mr.INCIDENT_HOLDINGS, "005930": 3}
+            self.orders = []
+
+        async def get_price(self, symbol):
+            price = {"001740": 5_120, "103140": 47_750, "267260": 412_500}.get(symbol, 10_000)
+            return Quote(symbol=symbol, price=price, timestamp=datetime.now(timezone.utc).isoformat(), source="kis")
+
+        async def get_positions(self):
+            return [Position(symbol=s, quantity=q, avg_price=10_000, market_price=10_000,
+                             sellable_quantity=q) for s, q in self.holdings.items() if q]
+
+        async def get_balance(self):
+            return Balance(cash=20_000_000, equity=22_000_000, buying_power=20_000_000)
+
+        async def list_today_orders(self, *, kst_date):
+            return [dict(o) for o in self.orders]
+
+        async def get_orderable_buy_capacity(self, *, symbol, price):
+            return {"orderable_cash_krw": 20_000_000, "no_credit_buy_amount_krw": 20_000_000,
+                    "no_credit_buy_quantity": 2_000, "calculation_price_krw": price}
+
+        async def place_order(self, order):
+            assert self.is_paper
+            if order.side.value == "BUY":
+                buy_orders.append(order)
+                return OrderResult(order_id="buy-1", status=OrderStatus.RECEIVED, symbol=order.symbol,
+                                   side=order.side, quantity=order.quantity)
+            number = str(len(self.orders) + 1)
+            self.orders.append({"odno": number, "symbol": order.symbol, "side": "SELL",
+                                "filled": 0, "remaining": order.quantity})
+            if scenario == "LOST":
+                raise TimeoutError("simulated lost order response")
+            return OrderResult(order_id=number, status=OrderStatus.RECEIVED, symbol=order.symbol,
+                               side=order.side, quantity=order.quantity)
+
+        def fill(self, quantity):
+            order = self.orders[-1]
+            self.holdings[order["symbol"]] -= quantity
+            order["filled"] += quantity
+            order["remaining"] -= quantity
+
+    buy_orders = []
+    broker = Broker()
+    risk = RiskManager(RiskPolicy(max_order_notional=20_000_000))
+    if scenario.startswith("LEVEL_"):
+        apply_kill_switch_to_risk(risk, KillSwitchLevel(scenario))
+
+    def step(at=now):
+        return asyncio.run(mr.run_morning_recovery_step(
+            now=at, settings=settings, session_factory=factory, broker=broker, risk=risk,
+        ))
+
+    def try_buy():
+        with factory() as db:
+            return asyncio.run(execute_kis_paper_auto_order(
+                db, decision=KisPaperAutoDecision(
+                    symbol="005930", side="BUY", quantity=1, price=10_000,
+                    confidence=0.99, quality_score=100, has_exit_plan=True, price_source="kis",
+                ),
+                settings=settings, broker=broker, risk=risk, now=now,
+                broker_is_kis_paper=True, credentials_present=True, route_order_fn=route_order,
+                record=False,
+            ))
+
+    assert step(MONDAY - timedelta(seconds=1))["reason_code"] == "RECOVERY_OUTSIDE_NORMAL_ORDER_WINDOW"
+    assert broker.orders == []
+    with factory() as db:
+        assert asyncio.run(ocs.authorize_order(
+            db=db, settings=settings, broker=broker, risk=risk, now=now,
+            side="SELL", symbol="001740", quantity=1, order_purpose="MORNING_RECOVERY_EXIT",
+        )) == (False, "RECOVERY_LEASE_OR_SCOPE_INVALID")
+    first = step()
+    if scenario in {"LEVEL_2", "LEVEL_3", "LIVE"}:
+        assert first["reason_code"] == (
+            "RECOVERY_LIVE_ENABLED" if scenario == "LIVE" else "EMERGENCY_STOP_ENABLED")
+        assert broker.orders == []
+        return
+    assert len(broker.orders) == 1, repr(first)
+    assert first["status"] == "WAITING"
+    if scenario == "FILLED":
+        assert try_buy().reason_code == "BUY_BLOCKED_BY_EOD_INCIDENT"
+    assert buy_orders == []
+    with factory() as db:
+        assert mr.recovery_buy_block_reason(db, now=now, account_key=scope) == mr.INCIDENT_DATE
+    broker.fill(1)
+    assert step()["reason_code"] in {"RECOVERY_ACCOUNT_OPEN_ORDERS_PRESENT",
+                                    "RECOVERY_OPEN_OR_UNKNOWN_PROGRAM_ORDER"}
+    assert len(broker.orders) == 1
+    broker.fill(broker.orders[-1]["remaining"])
+    if scenario == "LOST":
+        assert step()["reason_code"] == "RECOVERY_OPEN_OR_UNKNOWN_PROGRAM_ORDER"
+        assert len(broker.orders) == 1
+        return
+    for count in (2, 3):
+        result = step()
+        assert len(broker.orders) == count, repr(result)
+        broker.fill(broker.orders[-1]["remaining"])
+    assert step()["status"] == mr.VERIFIED
+    with factory() as db:
+        assert mr.recovery_buy_block_reason(db, now=now, account_key=scope) is None
+    assert sum(o["filled"] for o in broker.orders) == 172
+    assert broker.holdings["005930"] == 3
+    assert approval["limits"]["total_budget_krw"] == 20_000_000
+    if scenario == "FILLED":
+        assert not try_buy().submitted
+        assert buy_orders == []
+        approval.update(status="SCHEDULED", allowed_sides=["BUY", "SELL"])
+        approval["limits"].update(per_symbol_krw=1_000_000, daily_buy_count=10)
+        result = try_buy()
+        assert result.submitted, (result.reason_code, result.reason_message)
+        assert len(buy_orders) == 1

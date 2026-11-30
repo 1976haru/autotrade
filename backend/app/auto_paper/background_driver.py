@@ -1122,6 +1122,7 @@ class EodGuardian:
         self.last_morning_recovery_result: dict[str, Any] | None = None
         self.last_started_at: datetime | None = None
         self.last_finished_at: datetime | None = None
+        self.last_successful_at: datetime | None = None
 
     def _approved(self) -> bool:
         s = self._driver._settings()
@@ -1160,6 +1161,8 @@ class EodGuardian:
                 }
                 _log.warning("[eod-guardian] morning recovery failed: %s", _redact_secret(
                     f"{type(exc).__name__}: {exc}"))
+            else:
+                self.last_successful_at = self._now()
             return self.last_result
         finally:
             self.last_finished_at = self._now()

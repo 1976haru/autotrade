@@ -1,5 +1,6 @@
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -139,6 +140,7 @@ async def route_order(
     risk:            RiskManager,
     db:              Session,
     now:             datetime | None = None,
+    recovery_lease:  tuple[int, str] | None = None,
 ) -> OrderRoutingResult:
     """Run an order through the full guardrail chain.
 
@@ -158,6 +160,10 @@ async def route_order(
     # 140: idempotency 첫 검사 — broker/risk 호출 비용을 들이기 전에 차단.
     from app.kis_paper.account_scope import account_scope_for_broker
     query_scope = account_scope_for_broker(broker)
+    recovery_order = (order.client_order_id or "").startswith("recovery-")
+    recovery_started = monotonic()
+    if recovery_order and not recovery_lease:
+        raise ValueError("RECOVERY_LEASE_OR_SCOPE_INVALID")
     if order.client_order_id:
         query = select(OrderAuditLog.id).where(OrderAuditLog.client_order_id == order.client_order_id)
         if query_scope is not None:
@@ -571,10 +577,23 @@ async def route_order(
         )
 
     # APPROVED → execute
+    if recovery_order:
+        from app.core.config import get_settings
+        from app.kis_paper.morning_recovery import recovery_exit_authorized
+
+        check_at = (now + timedelta(seconds=monotonic() - recovery_started)
+                    if now is not None else datetime.now(timezone.utc))
+        if (mode != OperationMode.PAPER or order.side != OrderSide.SELL
+                or not recovery_exit_authorized(
+                    db, settings=get_settings(), broker=broker, now=check_at,
+                    symbol=order.symbol, quantity=order.quantity, lease=recovery_lease,
+                )):
+            db.rollback()
+            raise ValueError("RECOVERY_LEASE_OR_SCOPE_INVALID")
     if (mode == OperationMode.PAPER and order.side == OrderSide.SELL
             and isinstance(broker, KisBrokerAdapter)
             and order.trade_reason == "kis_paper_auto"
-            and (order.client_order_id or "").startswith("eod-")):
+            and (order.client_order_id or "").startswith(("eod-", "recovery-"))):
         # Keep the reservation across a lost response or Sidecar restart.
         # Reconciliation treats an approved attempt without a result as unknown.
         db.commit()
