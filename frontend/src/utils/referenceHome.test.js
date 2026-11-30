@@ -398,3 +398,11 @@ describe("miniKpis — C: 실현손익 단일 소스(FIFO)", () => {
     expect(k.realizedRaw).toBe(-100);             // 청산 0 → FIFO 미사용, cash-state
   });
 });
+
+it("uses legacy logged gate codes and labels session events without a symbol", () => {
+  expect(livePanelLine({ decision_action: "SELL", symbol: "005930",
+    reasons: ["MORNING_RECOVERY_SELL_IN_PROGRESS"] }).text)
+    .toContain("MORNING_RECOVERY_SELL_IN_PROGRESS");
+  expect(livePanelLine({ decision_action: "INFO", reason: "KIS_REALTIME_SCAN_DONE" }).text)
+    .toBe("KIS_REALTIME_SCAN_DONE");
+});

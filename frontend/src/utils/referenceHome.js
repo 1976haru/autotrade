@@ -222,7 +222,10 @@ export function livePanelLine(entry, nameOf = resolveSymbolName) {
     const src = String(entry.event_source || "operator").toLowerCase();
     return { time, text: src && src !== "operator" ? `${msg} (점검)` : msg };
   }
-  const name = nameOf(entry.symbol) || entry.symbol || "어떤 종목";
+  if (!entry.symbol && String(entry.decision_action || "").toUpperCase() === "INFO") {
+    return { time, text: entry.reason || entry.reason_code || "운용 상태 기록" };
+  }
+  const name = nameOf(entry.symbol) || entry.symbol || "종목 코드 미기록";
   const strat = STRAT_KO[String(entry.strategy || "").toUpperCase()] || null;
   const action = String(entry.decision_action || "").toUpperCase();
   const fill = String(entry.paper_fill_status || "").toUpperCase();
@@ -232,7 +235,8 @@ export function livePanelLine(entry, nameOf = resolveSymbolName) {
   const submitted = !!entry.paper_order_id
     || fill === "PAPER_FILLED" || fill === "PAPER_PENDING";
 
-  const reasonKo = _reasonKo(entry) || entry?.reason_code;
+  const loggedCode = entry.reasons?.find((reason) => typeof reason === "string" && /^[A-Z][A-Z0-9_]+$/.test(reason));
+  const reasonKo = _reasonKo(entry) || entry.reason_code || loggedCode;
   let text;
   if (blocked) {
     // U7: 리스크 차단도 구체 사유가 있으면 함께.

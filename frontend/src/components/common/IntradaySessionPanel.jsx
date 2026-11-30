@@ -55,7 +55,10 @@ const stateTone = (s) =>
 const hm = (iso) => {
   if (!iso) return "—";
   try {
-    return new Date(iso).toLocaleTimeString("ko-KR", {
+    const utc = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`;
+    const timestamp = new Date(utc);
+    if (Number.isNaN(timestamp.getTime())) return "—";
+    return timestamp.toLocaleTimeString("ko-KR", {
       hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: "Asia/Seoul",
     });
   } catch {
@@ -144,6 +147,8 @@ export function IntradaySessionPanel({ api = backendApi, pollMs = EOD_POLL_MS, o
   const nonTrading = sch.calendar && sch.calendar !== "TRADING_DAY";
   const cancelRows = Object.entries(sum.buy_cancels || {});
   const recovery = st.morning_recovery || null;
+  const limits = st.paper_buy_limits;
+  const krw = (value) => Number.isFinite(value) ? `${value.toLocaleString("ko-KR")}원` : "—";
 
   return (
     <div className={`isp isp-${tone}`} data-testid="intraday-session-panel">
@@ -174,14 +179,25 @@ export function IntradaySessionPanel({ api = backendApi, pollMs = EOD_POLL_MS, o
         {st.buy_allowed ? "🟢 지금은 신규 매수 가능" : `⛔ 신규 매수 불가 — ${st.buy_block_reason_message || st.buy_block_reason_code}${st.buy_block_reason_message && st.buy_block_reason_code ? ` (${st.buy_block_reason_code})` : ""}`}
       </div>
 
+      {limits && (
+        <div className="isp-grid" data-testid="isp-paper-buy-limits">
+          <span>설정 일일 한도 {krw(limits.configured_daily_krw)}</span>
+          <span>승인 일일 한도 {krw(limits.approved_daily_krw)}</span>
+          <span>실효 일일 한도 {krw(limits.effective_daily_krw)}</span>
+          <span>총 운용예산 {krw(limits.total_budget_krw)}</span>
+          <span>주문당 한도 {krw(limits.max_order_krw)}</span>
+          <span>남은 일일 BUY 횟수 {limits.remaining_buy_count ?? "—"}</span>
+        </div>
+      )}
+
       {recovery && (recovery.status !== "NOT_STARTED" || st.previous_incident_trading_date) && (
         <div className={`isp-line ${recovery.status === "VERIFIED" ? "" : "isp-warn"}`}
           data-testid="isp-morning-recovery">
           Morning recovery: <b>{recovery.status}</b>
-          {recovery.verified_at ? ` · verified ${hm(recovery.verified_at)}` : " · BUY blocked"}
+          {recovery.verified_at ? ` · ${recovery.recovery_date || st.trading_date} ${hm(recovery.verified_at)} KST 검증` : " · BUY blocked"}
           {recovery.reason_code ? ` · ${recovery.reason_code}` : ""}
           {recovery.summary?.last_balance_confirmed_at && (
-            <div>최신 잔고 확인 {hm(recovery.summary.last_balance_confirmed_at)}
+            <div>복구 당시 잔고 확인 {hm(recovery.summary.last_balance_confirmed_at)}
               {recovery.summary.last_reconcile_ok && recovery.summary.account_open_order_qty != null
                 ? ` · 계좌 미체결 ${recovery.summary.account_open_order_qty}주` : ""}
             </div>
@@ -206,7 +222,7 @@ export function IntradaySessionPanel({ api = backendApi, pollMs = EOD_POLL_MS, o
       )}
 
       <div className="isp-line" data-testid="isp-eod-state">
-        청산 상태: <b>{STATE_LABEL[st.eod_state] || st.eod_state}</b>
+        {st.trading_date} 당일 청산 상태 <b>{STATE_LABEL[st.eod_state] || st.eod_state}</b>
         <span className="isp-code"> ({st.eod_state}{st.eod_reason_code ? ` · ${st.eod_reason_code}` : ""})</span>
       </div>
 

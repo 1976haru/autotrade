@@ -238,7 +238,7 @@ export function ReferenceHome({
   // T2(2026-06-12): runtime-config 의 daily_buy_limit_krw 가 {value,…} 객체로 바뀜
   //   (스테퍼 meta). 구 평수(plain int)·capital-config 폴백도 호환.
   const _rtDaily = rtConfig?.daily_buy_limit_krw;
-  const buyMax = (_rtDaily && typeof _rtDaily === "object" ? _rtDaily.value : _rtDaily)
+  const buyMax = sessionStatus?.paper_buy_limits?.effective_daily_krw ?? (_rtDaily && typeof _rtDaily === "object" ? _rtDaily.value : _rtDaily)
     ?? alloc?.daily_buy_limit_krw ?? 10_000_000;
   const prog = dailyProgress({ orders, today, buyMaxKrw: buyMax });
   const balanceFailed = !!portfolio?.error;
@@ -327,7 +327,10 @@ export function ReferenceHome({
           <div style={{ marginTop: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: F.sm, color: "#2a1418", fontWeight: 700 }}>
               <span>오늘 진행률 · 주문 {prog.orderCount}건</span>
-              <span>매수 {Math.round(prog.buyUsedKrw / 10000)}만 / {Math.round(prog.buyMaxKrw / 10000)}만</span>
+              <span>매수 {Math.round(prog.buyUsedKrw / 10000)}만
+                {" / "}{Math.round(prog.buyMaxKrw / 10000)}만
+                {sessionStatus?.paper_buy_limits?.effective_daily_krw != null ? " (실효 일일)" : " (설정 일일)"}
+              </span>
             </div>
             <div style={{ height: 9, background: "rgba(42,20,24,.18)", borderRadius: 999, marginTop: 5, overflow: "hidden" }}>
               <div data-testid="refhome-progress" style={{ width: `${prog.buyPct}%`, height: "100%", background: "#2a1418", borderRadius: 999 }} />
