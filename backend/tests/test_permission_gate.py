@@ -283,7 +283,17 @@ def test_list_decided_status_filter():
         assert {a.id for a in rejected} == {a1.id}
 
 
-def test_list_decided_orders_most_recent_first():
+def test_list_decided_orders_most_recent_first(monkeypatch):
+    from app.permission import gate as gate_module
+
+    class DecisionClock(datetime):
+        value = datetime(2026, 11, 30, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.value.astimezone(tz) if tz else cls.value.replace(tzinfo=None)
+
+    monkeypatch.setattr(gate_module, "datetime", DecisionClock)
     Session = _session()
     with Session() as db:
         gate = PermissionGate(db)
@@ -292,6 +302,7 @@ def test_list_decided_orders_most_recent_first():
         a2 = gate.submit(audit=_audit(db), order=_order(),
                          mode=OperationMode.LIVE_MANUAL_APPROVAL)
         gate.reject(a1.id)
+        DecisionClock.value += timedelta(seconds=1)
         gate.cancel(a2.id)  # decided after a1
 
         decided = gate.list_decided()
