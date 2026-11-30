@@ -577,6 +577,7 @@ def get_kis_paper_eod_status(db: Session = Depends(get_db)) -> dict:
     out["eod_guardian_running"] = bool(guardian.is_running)
     out["eod_guardian_last_started_at"] = guardian.last_started_at
     out["eod_guardian_last_finished_at"] = guardian.last_finished_at
+    out["eod_guardian_last_successful_at"] = guardian.last_successful_at
     last_activity = guardian.last_finished_at or guardian.last_started_at
     interval = int(get_settings().ai_paper_tick_interval_seconds or 30)
     out["eod_guardian_stalled"] = bool(
@@ -588,7 +589,6 @@ def get_kis_paper_eod_status(db: Session = Depends(get_db)) -> dict:
     try:
         from app.kis_paper.morning_recovery import get_verification
         from app.scheduler.market_clock import to_kst
-        from datetime import datetime
         recovery_date = to_kst(datetime.now(timezone.utc)).date().isoformat()
         recovery = get_verification(db, recovery_date=recovery_date)
         out["morning_recovery"] = ({

@@ -306,7 +306,8 @@ def _eod_audit_rows(db: Any, trading_date: str) -> list[Any]:
     from app.kis_paper.account_scope import current_account_scope, scope_query
     return scope_query(
         db.query(OrderAuditLog)
-        .filter(OrderAuditLog.client_order_id.like(f"eod-d{_yyyymmdd(trading_date)}-%")),
+        .filter(OrderAuditLog.client_order_id.like(f"eod-d{_yyyymmdd(trading_date)}-%")
+                | OrderAuditLog.client_order_id.like(f"recovery-d{_yyyymmdd(trading_date)}-%")),
         OrderAuditLog, current_account_scope(),
     ).order_by(OrderAuditLog.id.asc()).all()
 
@@ -455,15 +456,21 @@ async def reconcile(db: Any, broker: Any, *, trading_date: str) -> Reconciliatio
         for r in eod_rows.get(sym, []):
             odno = str(getattr(r, "broker_order_id", "") or "")
             seen = ccld_by_odno.get(odno) if odno else None
+            if seen and (seen.get("symbol") != sym or seen.get("side") != "SELL"):
+                seen = None
+            approved = getattr(r, "decision", None) == "APPROVED"
+            rejected = getattr(r, "broker_status", None) == "REJECTED"
             outcome_unknown = (
-                getattr(r, "decision", None) == "APPROVED"
-                and not odno and getattr(r, "broker_status", None) != "REJECTED"
+                approved and not rejected and (not odno or seen is None)
             )
-            if outcome_unknown or (bool(getattr(r, "executed", False)) and odno and seen is None):
+            if outcome_unknown:
                 unconfirmed += int(getattr(r, "quantity", 0) or 0)
             eod_orders.append({
                 "client_order_id": r.client_order_id, "broker_order_no": odno or None,
                 "decision": str(getattr(r, "decision", "") or ""),
+                "outcome": ("BROKER_REJECTED" if approved and rejected else
+                            "UNKNOWN" if outcome_unknown else
+                            "ACCEPTED" if approved and odno else "NOT_SENT"),
                 "quantity": int(getattr(r, "quantity", 0) or 0),
                 "filled": int((seen or {}).get("filled", getattr(r, "filled_quantity", 0)) or 0),
                 "remaining": int((seen or {}).get("remaining", 0) or 0),
@@ -479,6 +486,8 @@ async def reconcile(db: Any, broker: Any, *, trading_date: str) -> Reconciliatio
             "open_sell_qty": int(open_sell.get(sym, 0)),
             "unconfirmed_eod_qty": unconfirmed,
             "eod_attempts": len(eod_rows.get(sym, [])),
+            "broker_attempts": sum(o["outcome"] != "NOT_SENT" for o in eod_orders),
+            "eod_flow_attempts": sum(o["client_order_id"].startswith("eod-") for o in eod_orders),
             "eod_orders": eod_orders,
         }
     totals = {
@@ -938,7 +947,8 @@ async def _submit_sells(db: Any, *, rec: Reconciliation, summary: dict[str, Any]
                         settings: Any, broker: Any, risk: Any, route_order_fn: Any,
                         now: datetime, trading_date: str, max_attempts: int, dry_run: bool,
                         broker_is_kis_paper: bool, credentials_present: Optional[bool],
-                        emergency: bool, max_symbols: int | None = None) -> int:
+                        emergency: bool, max_symbols: int | None = None,
+                        recovery_lease: tuple[int, str] | None = None) -> int:
     """미청산 수량을 sanctioned 경로로 매도. 반환 = 실제 KIS 모의 전송 건수."""
     if route_order_fn is None:
         from app.execution.order_router import route_order
@@ -948,6 +958,8 @@ async def _submit_sells(db: Any, *, rec: Reconciliation, summary: dict[str, Any]
         rd = evaluate_readiness(settings)
         credentials_present = bool(rd.kis_key_present and rd.kis_secret_present
                                    and rd.kis_account_present)
+    purpose = "MORNING_RECOVERY_EXIT" if recovery_lease else "EOD_FORCED_EXIT"
+    strategy = "MORNING_RECOVERY" if recovery_lease else "EOD_FLATTEN"
     planned = dict(summary.get("dry_run_planned") or {})
     sent = 0
     tried = 0
@@ -961,7 +973,9 @@ async def _submit_sells(db: Any, *, rec: Reconciliation, summary: dict[str, Any]
         if max_symbols is not None and tried >= max_symbols:
             info["status"] = "STAGED_NEXT"
             continue
-        if info["eod_attempts"] >= max_attempts:
+        counted_attempts = info.get("broker_attempts" if recovery_lease else "eod_flow_attempts",
+                                    info["eod_attempts"])
+        if counted_attempts >= max_attempts:
             info["status"] = "MAX_ATTEMPTS_REACHED"
             summary["last_failure_code"] = "EOD_MAX_ATTEMPTS_REACHED"
             continue
@@ -982,29 +996,39 @@ async def _submit_sells(db: Any, *, rec: Reconciliation, summary: dict[str, Any]
             continue
         tried += 1
         attempt = int(info["eod_attempts"]) + 1
-        coid = f"{eod_client_order_prefix(trading_date, sym)}{attempt}"
+        prefix = eod_client_order_prefix(trading_date, sym)
+        if recovery_lease:
+            prefix = prefix.replace("eod-", "recovery-", 1)
+        coid = f"{prefix}{attempt}"
         decision = KisPaperAutoDecision(
             symbol=sym, side="SELL", quantity=int(qty), price=price,
-            selected_strategies=["EOD_FLATTEN"], confidence=0.0, quality_score=0,
-            entry_reason="EOD_FORCED_EXIT", has_exit_plan=True,
+            selected_strategies=[strategy], confidence=0.0, quality_score=0,
+            entry_reason=purpose, has_exit_plan=True,
             sell_reason_code="MARKET_CLOSE_EXIT", sell_reason_category="MARKET_EXIT",
             held_position=True, position_quantity=int(info["managed_qty"]),
             price_source=source or "unknown", price_is_stale=False,
-            order_purpose="EOD_FORCED_EXIT",
+            order_purpose=purpose,
         )
         result = await execute_kis_paper_auto_order(
             db, decision=decision, settings=settings, broker=broker, risk=risk,
             broker_is_kis_paper=broker_is_kis_paper,
             credentials_present=bool(credentials_present), emergency_stop=emergency,
             route_order_fn=route_order_fn, now=now, chain_id=coid,
+            **({"recovery_lease": recovery_lease} if recovery_lease else {}),
         )
         try:
             db.commit()
         except Exception:  # noqa: BLE001
             db.rollback()
         info["last_result"] = {"reason_code": result.reason_code,
+                               "reason_message": result.reason_message,
                                "broker_order_no": result.broker_order_no,
                                "submitted": bool(result.submitted),
+                               "broker_order_sent": bool(result.broker_order_sent),
+                               "accepted": bool(result.broker_order_no and result.order_status != "REJECTED"),
+                               "filled_quantity": result.filled_quantity,
+                               "quantity": qty,
+                               "attempted_at": now.isoformat(),
                                "client_order_id": coid}
         summary["last_sell_attempt_at"] = now.isoformat()
         summary["last_order_reason_code"] = result.reason_code

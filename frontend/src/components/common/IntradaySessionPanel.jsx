@@ -76,7 +76,7 @@ export function summarizeEodProgress(summary) {
   };
 }
 
-export function IntradaySessionPanel({ api = backendApi, pollMs = EOD_POLL_MS }) {
+export function IntradaySessionPanel({ api = backendApi, pollMs = EOD_POLL_MS, onStatus }) {
   const [st, setSt] = useState(null);
   const [failed, setFailed] = useState(false);
   const [ackBusy, setAckBusy] = useState(false);
@@ -89,11 +89,12 @@ export function IntradaySessionPanel({ api = backendApi, pollMs = EOD_POLL_MS })
         return;
       }
       setSt(d);
+      onStatus?.(d);
       setFailed(false);
     } catch {
       setFailed(true);
     }
-  }, [api]);
+  }, [api, onStatus]);
 
   useEffect(() => {
     load();
@@ -170,7 +171,7 @@ export function IntradaySessionPanel({ api = backendApi, pollMs = EOD_POLL_MS })
       )}
 
       <div className="isp-line" data-testid="isp-buy-status">
-        {st.buy_allowed ? "🟢 지금은 신규 매수 가능" : `⛔ 신규 매수 불가 — ${st.buy_block_reason_message || st.buy_block_reason_code}`}
+        {st.buy_allowed ? "🟢 지금은 신규 매수 가능" : `⛔ 신규 매수 불가 — ${st.buy_block_reason_message || st.buy_block_reason_code}${st.buy_block_reason_message && st.buy_block_reason_code ? ` (${st.buy_block_reason_code})` : ""}`}
       </div>
 
       {recovery && (recovery.status !== "NOT_STARTED" || st.previous_incident_trading_date) && (
@@ -179,6 +180,26 @@ export function IntradaySessionPanel({ api = backendApi, pollMs = EOD_POLL_MS })
           Morning recovery: <b>{recovery.status}</b>
           {recovery.verified_at ? ` · verified ${hm(recovery.verified_at)}` : " · BUY blocked"}
           {recovery.reason_code ? ` · ${recovery.reason_code}` : ""}
+          {recovery.summary?.last_balance_confirmed_at && (
+            <div>최신 잔고 확인 {hm(recovery.summary.last_balance_confirmed_at)}
+              {recovery.summary.last_reconcile_ok && recovery.summary.account_open_order_qty != null
+                ? ` · 계좌 미체결 ${recovery.summary.account_open_order_qty}주` : ""}
+            </div>
+          )}
+          {Object.entries(recovery.summary?.last_sell_by_symbol || {}).map(([symbol, attempt]) => {
+            const order = recovery.summary?.symbols?.[symbol]?.eod_orders?.find(
+              (row) => row.client_order_id === attempt.client_order_id);
+            const sent = attempt.broker_order_sent ? "예" : order?.outcome === "UNKNOWN" ? "확인 중" : "아니오";
+            return (
+              <div key={symbol} title={attempt.reason_message}>{symbol} {attempt.quantity}주 · {hm(attempt.attempted_at)}
+                {" · "}{attempt.reason_code} · 전송 {sent}
+                {" · "}KIS 접수 {order?.outcome === "UNKNOWN" && !attempt.accepted
+                  ? "확인 중" : attempt.accepted ? "예" : "아니오"}
+                {" · "}체결 {order?.filled ?? attempt.filled_quantity ?? 0}주
+                {order?.visible_at_kis ? ` · 미체결 ${order.remaining}주` : ""}
+              </div>
+            );
+          })}
           {recovery.summary?.symbols && ` · managed remaining ${Object.values(recovery.summary.symbols)
             .reduce((total, row) => total + Number(row.managed_qty || 0), 0)} shares`}
         </div>
@@ -233,6 +254,7 @@ export function IntradaySessionPanel({ api = backendApi, pollMs = EOD_POLL_MS })
         <span>점검 모드(주문 전송 0): {st.paper_auto_mode?.dry_run ? "예" : "아니오"} · 1주 시험(smoke): {st.paper_auto_mode?.smoke_mode ? "예" : "아니오"}</span>
         <span>마지막 주문번호: {sum.last_broker_order_no || "—"} · 마지막 체결 감지: {hm(sum.last_fill_detected_at)}</span>
         <span>실패 코드: {activeFailureCode || "—"} · 잔고 대조: {hm(st.last_reconcile_at)}{st.last_reconcile_at && !st.last_reconcile_ok ? " (실패)" : ""}</span>
+        {st.eod_guardian_last_successful_at && <span>Guardian 최근 정상 수행 {hm(st.eod_guardian_last_successful_at)}</span>}
         <span>Guardian 최근 완료: {hm(st.eod_guardian_last_finished_at)}{st.eod_guardian_stalled ? " · 응답 지연" : ""}</span>
         <span>최근 청산 시도: {hm(sum.last_sell_attempt_at)} · 접수 {sum.totals?.eod_orders_submitted ?? "—"}건 · 체결 {sum.totals?.eod_filled_qty ?? "—"}주</span>
         {!st.background_driver_running && !st.eod_guardian_running && (

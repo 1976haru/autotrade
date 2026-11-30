@@ -81,6 +81,7 @@ export function ReferenceHome({
   onJumpTab, onExpert, operatorName, accountNo,
 }) {
   const [orders, setOrders] = useState([]);
+  const [sessionStatus, setSessionStatus] = useState(null);
   const [startNote, setStartNote] = useState(null); // 시작 결과(게이트) 안내
   const [latestAi, setLatestAi] = useState(null);
   const [cashState, setCashState] = useState(null);
@@ -104,7 +105,6 @@ export function ReferenceHome({
 
   // ▶ 클릭: (기존 핸들러로) 시작 → pre-market gate 결과 표시. 장외면 자동 시작 안내.
   const handleStart = async () => {
-    const closed = !isMarketOpen();
     const res = await loop.start();
     if (res.ok) backendApi.runtimeConfigGet?.().then(setRtConfig).catch(() => {});
     if (!res.ok && (res.reasons || [])[0] === ORDER_PATH_NOT_READY) {
@@ -114,9 +114,9 @@ export function ReferenceHome({
     } else if (res.ok && res.state === "WAITING_MARKET" && res.armedFor) {
       // P2: 다음 거래일 자동 대기.
       setStartNote({ kind: "closed", text: `${formatKoreanDate(res.armedFor)} 09:00에 자동 시작해요` });
-    } else if (closed && res.ok && res.state === "WAITING_MARKET") {
+    } else if (res.ok && res.state === "WAITING_MARKET") {
       setStartNote({ kind: "closed", text: "지금은 장 시간이 아니에요 — 장이 열리면(평일 09:00) 자동으로 거래를 시작해요" });
-    } else if (closed && res.ok && res.state === "MARKET_CLOSED") {
+    } else if (res.ok && res.state === "MARKET_CLOSED") {
       setStartNote({ kind: "blocked", text: "현재 장이 종료됐거나 휴장 상태입니다. 자동 대기 중이 아니므로 다음 거래일에 자동매매 시작을 다시 눌러야 합니다." });
     } else if (res.ok && res.buyAllowed === false) {
       // INTRADAY-FLAT-BY-CLOSE-V1: 14:30 이후 Start — 보유 청산 관리만, 신규 매수 0 (서버 판단).
@@ -311,7 +311,7 @@ export function ReferenceHome({
             <div>
               <div style={{ fontSize: F.lg, fontWeight: 800, color: "#2a1418" }}>{APP_NAME}</div>
               <div style={{ fontSize: F.sm, color: "#5a2c30", marginTop: 3, fontWeight: 600 }}>
-                {hero.emoji} {status.state === "TRADING" ? "거래 중" : status.state === "WAITING" ? "대기 중" : status.state === "BLOCKED" ? "멈춤" : "정지"}
+                {hero.emoji} {status.state === "TRADING" ? (sessionStatus?.buy_allowed === false ? "운용 중 · 신규 매수 차단" : "거래 중") : status.state === "WAITING" ? "대기 중" : status.state === "BLOCKED" ? "멈춤" : "정지"}
               </div>
             </div>
           </div>
@@ -362,9 +362,9 @@ export function ReferenceHome({
             </div>
           )}
           {/* INTRADAY-FLAT-BY-CLOSE-V1: 14:30 매수마감 · 15:15 강제청산 · EOD 상태 (서버 시계) */}
-          <IntradaySessionPanel />
+          <IntradaySessionPanel onStatus={setSessionStatus} />
           {/* pre-market gate / 시작 결과 안내 */}
-          {startNote && (
+          {startNote && !(startNote.kind === "closed" && running && sessionStatus?.phase === "ENTRY_OPEN") && (
             <div data-testid="refhome-start-note" style={{
               marginTop: 10, fontSize: F.sm, fontWeight: 700, lineHeight: 1.45, borderRadius: 10, padding: "10px 12px",
               background: startNote.kind === "ok" ? "rgba(21,160,95,.18)" : "rgba(42,20,24,.16)",

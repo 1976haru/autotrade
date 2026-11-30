@@ -862,7 +862,8 @@ async def authorize_order(*, db: Any, settings: Any, broker: Any, risk: Any,
                           side: str, now: datetime, symbol: str = "",
                           quantity: int = 0, notional_krw: int = 0,
                           daily_order_count: int = 0,
-                          order_purpose: str = "") -> tuple[bool, str]:
+                          order_purpose: str = "",
+                          recovery_lease: tuple[int, str] | None = None) -> tuple[bool, str]:
     """Final fail-closed gate.  Read-only KIS checks run before first order."""
     try:
         r = load_approval(db)
@@ -888,9 +889,23 @@ async def authorize_order(*, db: Any, settings: Any, broker: Any, risk: Any,
         return False, "BUY_CUTOFF_1430_KST"
     if side.upper() not in set(r.get("allowed_sides") or []):
         return False, "ORDER_SIDE_NOT_APPROVED"
-    if side.upper() == "SELL" and order_purpose != "EOD_FORCED_EXIT":
+    order_purpose = (order_purpose or "").strip().upper()
+    recovery_exit = order_purpose == "MORNING_RECOVERY_EXIT"
+    if recovery_exit:
+        from app.kis_paper.morning_recovery import recovery_exit_authorized
+        try:
+            if datetime.fromisoformat(str(r.get("expires_at", ""))) <= now:
+                return False, "APPROVAL_DATE_EXPIRED"
+        except (TypeError, ValueError):
+            return False, "APPROVAL_EXPIRY_INVALID"
+        if side.upper() != "SELL" or not recovery_exit_authorized(
+            db, settings=settings, broker=broker, now=now, symbol=symbol,
+            quantity=quantity, lease=recovery_lease,
+        ):
+            return False, "RECOVERY_LEASE_OR_SCOPE_INVALID"
+    if side.upper() == "SELL" and order_purpose not in {"EOD_FORCED_EXIT", "MORNING_RECOVERY_EXIT"}:
         # Recovery serializes all program exits while it reconciles the same
-        # holdings. Only its sanctioned EOD-purpose sell may pass this lock.
+        # holdings. Dedicated liquidation flows have their own time and ownership checks.
         try:
             from app.db.models import MorningRecoveryVerification
             from app.kis_paper.eod_liquidation import eod_account_key
@@ -984,11 +999,15 @@ async def authorize_order(*, db: Any, settings: Any, broker: Any, risk: Any,
         and int(o.get("remaining", 0) or 0) > 0 for o in orders
     ):
         return False, "OPEN_ORDER_PRESENT_CANCEL_NOT_AUTHORIZED"
+    if recovery_exit and any(int(o.get("remaining", 0) or 0) > 0 for o in orders):
+        return False, "RECOVERY_ACCOUNT_OPEN_ORDERS_PRESENT"
     if side.upper() == "SELL":
         position = next((p for p in (positions or [])
                          if str(getattr(p, "symbol", "")) == symbol), None)
         held = int(getattr(position, "quantity", 0) or 0) if position else 0
         orderable = getattr(position, "sellable_quantity", None) if position else 0
+        if recovery_exit and orderable is None:
+            return False, "KIS_SELL_QUANTITY_UNVERIFIED"
         orderable = held if orderable is None else int(orderable or 0)
         if not symbol or int(quantity or 0) <= 0 or int(quantity) > min(held, orderable):
             return False, "KIS_SELL_QUANTITY_UNVERIFIED"

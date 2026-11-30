@@ -68,6 +68,7 @@ class KisPaperPermReason(StrEnum):
 # 주문 목적 — 게이트가 목적별로 다른 한도/시간창을 적용한다.
 PURPOSE_BUY_ENTRY       = "BUY_ENTRY"
 PURPOSE_NORMAL_EXIT     = "NORMAL_EXIT"
+PURPOSE_MORNING_RECOVERY_EXIT = "MORNING_RECOVERY_EXIT"
 PURPOSE_EOD_FORCED_EXIT = "EOD_FORCED_EXIT"
 
 
@@ -248,6 +249,8 @@ def _resolve_purpose(raw: str, side: str) -> str:
         return PURPOSE_BUY_ENTRY
     if (raw or "").strip().upper() == PURPOSE_EOD_FORCED_EXIT:
         return PURPOSE_EOD_FORCED_EXIT
+    if (raw or "").strip().upper() == PURPOSE_MORNING_RECOVERY_EXIT:
+        return PURPOSE_MORNING_RECOVERY_EXIT
     return PURPOSE_NORMAL_EXIT
 
 
@@ -331,7 +334,7 @@ def evaluate_kis_paper_order_permission(
     #   ★방어적 범위 강제: 면제는 *SELL* 에만 — 게이트 단에서도 side 재확인
     #   (플래그가 어쩌다 BUY 에 켜져도 BUY 는 품질/확신 게이트 적용, 악용/오작동 방지).
     _quality_exempt = side == "SELL" and (
-        inp.is_risk_exit or purpose == PURPOSE_EOD_FORCED_EXIT)
+        inp.is_risk_exit or purpose in {PURPOSE_EOD_FORCED_EXIT, PURPOSE_MORNING_RECOVERY_EXIT})
     if not _quality_exempt:
         if inp.confidence < inp.min_confidence:
             return _block(KisPaperPermReason.LOW_CONFIDENCE)
