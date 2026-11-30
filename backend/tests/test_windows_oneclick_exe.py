@@ -80,7 +80,11 @@ def test_health_instance_id_from_launcher_env():
 # ── 앱 실행 ≠ 매매 시작 ─────────────────────────────────────────────────────
 
 
-def test_app_launch_does_not_start_auto_trading(client):
+def test_app_launch_does_not_start_auto_trading(request):
+    from app.auto_paper.loop import get_auto_paper_loop
+
+    get_auto_paper_loop.cache_clear()
+    client = request.getfixturevalue("client")
     # 앱(백엔드) 기동 직후 자동매매 루프는 PAUSED — 신규 매수 tick 0.
     st = client.get("/api/auto-paper/status").json()
     # (장외 시각엔 표시 상태가 MARKET_CLOSED 일 수 있다 — 핵심은 RUNNING 이 아님)

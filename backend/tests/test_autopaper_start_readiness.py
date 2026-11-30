@@ -126,6 +126,9 @@ def test_http_mock_provider_approval_returns_409(client, approval_file, monkeypa
 def test_http_ready_approval_then_start_reports_paper_auto(client, approval_file, monkeypatch):
     import app.api.routes_auto_paper as routes
     from app.auto_paper.loop import get_auto_paper_loop
+    from app.kis_paper import one_click_session
+
+    monkeypatch.setattr(one_click_session, "_open_default_db", client.test_db_factory)
     monkeypatch.setenv("AUTOTRADE_DESKTOP_AUTH_TOKEN", TOKEN)
     monkeypatch.setattr(routes, "get_settings", lambda: ready_settings())
     r = _post_approval(client)

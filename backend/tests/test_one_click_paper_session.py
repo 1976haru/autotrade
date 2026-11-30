@@ -200,7 +200,7 @@ def test_0905_final_gate_passes_only_after_read_checks(db, tmp_path, monkeypatch
         side="BUY", symbol="005930", now=_at(day, 9, 5),
     ))
     assert ok and reason == "ONE_CLICK_PAPER_AUTHORIZED" and broker.reads == 4
-    assert load_approval()["status"] == "ACTIVE"
+    assert load_approval(db)["status"] == "ACTIVE"
 
 
 def test_new_emergency_invalidates_and_restart_stays_blocked(db, tmp_path, monkeypatch):
