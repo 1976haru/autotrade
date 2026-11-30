@@ -46,29 +46,14 @@ def get_verification(db: Any, *, incident_date: str = INCIDENT_DATE,
 
 def recovery_buy_block_reason(db: Any, *, now: datetime,
                               account_key: str | None = None) -> str | None:
-    """Return the unresolved incident date unless same-account proof exists today."""
-    from app.db.models import EodLiquidationState, MorningRecoveryVerification
-    from app.kis_paper.account_scope import current_account_scope, kis_scope_required
+    """Use the single account-scoped, persistent EOD incident policy for BUY.
 
-    scope = account_key if account_key is not None else current_account_scope()
-    if scope is None and kis_scope_required():
-        return "ACCOUNT_SCOPE_UNKNOWN"
-    today = to_kst(now).date().isoformat()
-    key = scope or ""
-    rows = (db.query(EodLiquidationState)
-            .filter(EodLiquidationState.trading_date < today)
-            .filter(EodLiquidationState.account_key == key)
-            .order_by(EodLiquidationState.trading_date.desc()).all())
-    for incident in rows:
-        if incident.state not in {EodState.FLATTEN_INCOMPLETE.value, EodState.BLOCKED.value}:
-            continue
-        proof = (db.query(MorningRecoveryVerification)
-                 .filter_by(incident_date=incident.trading_date,
-                            recovery_date=today, account_key=key, status=VERIFIED).first())
-        if proof is None or proof.verified_at is None:
-            return incident.trading_date
-    return None
-
+    Keep the status panel, PAPER order router and Morning Recovery in sync.
+    A VERIFIED whole-account flat checkpoint resolves earlier incidents even
+    on subsequent days, but never bypasses later or legacy-account incidents.
+    """
+    from app.kis_paper.intraday_buy_gate import eod_incident_block
+    return eod_incident_block(db, now, account_scope=account_key)
 
 def _persist(db: Any, row: Any, *, status: str, now: datetime,
              reason: str | None = None, summary: dict[str, Any] | None = None,

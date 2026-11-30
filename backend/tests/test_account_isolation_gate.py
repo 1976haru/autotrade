@@ -396,3 +396,100 @@ def test_backup_skipped_when_already_at_head_or_not_sqlite_file(mig_db):
     command.upgrade(_cfg(mig_db), "head")
     assert backup_sqlite_before_upgrade(_cfg(mig_db), url=f"sqlite:///{mig_db.as_posix()}") is None
     assert backup_sqlite_before_upgrade(_cfg(mig_db), url="sqlite://") is None
+
+
+# ══ P0 2026-11-30: verified account-flat checkpoints resolve older incidents ══
+
+def _seed_verified_account_flat_recovery(db, account_key, *, evidence_override=None,
+                                        verified_at=None):
+    from app.db.models import MorningRecoveryVerification
+
+    evidence = {
+        "last_reconcile_ok": True,
+        "broker_managed_qty": 0,
+        "program_ledger_qty": 0,
+        "account_open_order_qty": 0,
+        "program_open_buy_qty": 0,
+        "open_sell_qty": 0,
+        "unconfirmed_eod_qty": 0,
+    }
+    evidence.update(evidence_override or {})
+    row = MorningRecoveryVerification(
+        incident_date="2026-11-27", recovery_date="2026-11-30",
+        account_key=account_key, status="VERIFIED",
+        verified_at=verified_at or datetime(2026, 11, 30, 2, 34, 11),
+        summary=evidence,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def test_verified_nov30_account_flat_clears_nov17_and_nov27_without_erasing_audit(db, monkeypatch):
+    from app.kis_paper.intraday_buy_gate import eod_incident_block
+    from app.kis_paper.morning_recovery import recovery_buy_block_reason
+
+    use_scope(monkeypatch, NEW)
+    old = eod_row(db, "2026-11-17", NEW, EodState.FLATTEN_INCOMPLETE.value)
+    recent = eod_row(db, "2026-11-27", NEW, EodState.FLATTEN_INCOMPLETE.value)
+    monday = kst(12, 56, d=datetime(2026, 11, 30).date())
+    tuesday = kst(10, 0, d=datetime(2026, 12, 1).date())
+    assert eod_incident_block(db, monday) == "2026-11-27"
+
+    _seed_verified_account_flat_recovery(db, NEW)
+    # This is the screenshot's actual failure mode: Nov27 recovers successfully,
+    # but Nov17 must not reappear, or reappear again the following morning.
+    assert eod_incident_block(db, monday) is None
+    assert program_buy_block_reason(db, settings=make_settings(), now=monday)[0] is None
+    assert recovery_buy_block_reason(db, now=monday, account_key=NEW) is None
+    assert eod_incident_block(db, tuesday) is None
+    assert recovery_buy_block_reason(db, now=tuesday, account_key=NEW) is None
+    db.refresh(old)
+    db.refresh(recent)
+    assert old.state == recent.state == EodState.FLATTEN_INCOMPLETE.value
+    assert old.incident_acknowledged is False and recent.incident_acknowledged is False
+
+
+def test_account_flat_checkpoint_does_not_release_later_incident(db, monkeypatch):
+    from app.kis_paper.intraday_buy_gate import eod_incident_block
+
+    use_scope(monkeypatch, NEW)
+    eod_row(db, "2026-11-17", NEW, EodState.FLATTEN_INCOMPLETE.value)
+    _seed_verified_account_flat_recovery(db, NEW)
+    eod_row(db, "2026-12-01", NEW, EodState.FLATTEN_INCOMPLETE.value)
+    wednesday = kst(10, 0, d=datetime(2026, 12, 2).date())
+    assert eod_incident_block(db, wednesday) == "2026-12-01"
+
+
+def test_checkpoint_does_not_cross_other_or_legacy_account(db, monkeypatch):
+    from app.kis_paper.intraday_buy_gate import eod_incident_block
+
+    _seed_verified_account_flat_recovery(db, NEW)
+    eod_row(db, "2026-11-17", OTHER, EodState.FLATTEN_INCOMPLETE.value)
+    eod_row(db, "2026-11-17", "", EodState.FLATTEN_INCOMPLETE.value)
+    monday = kst(12, 56, d=datetime(2026, 11, 30).date())
+    use_scope(monkeypatch, NEW)
+    assert eod_incident_block(db, monday) == "LEGACY_ACCOUNT 2026-11-17"
+    use_scope(monkeypatch, OTHER)
+    assert eod_incident_block(db, monday) == "2026-11-17"
+
+
+def test_incomplete_or_future_account_checkpoint_cannot_release_buy(db, monkeypatch):
+    from app.kis_paper.intraday_buy_gate import eod_incident_block
+
+    use_scope(monkeypatch, NEW)
+    eod_row(db, "2026-11-17", NEW, EodState.FLATTEN_INCOMPLETE.value)
+    monday = kst(12, 56, d=datetime(2026, 11, 30).date())
+    row = _seed_verified_account_flat_recovery(db, NEW, evidence_override={"account_open_order_qty": 1})
+    assert eod_incident_block(db, monday) == "2026-11-17"
+    row.summary = {"last_reconcile_ok": True, "broker_managed_qty": 0}
+    db.commit()
+    assert eod_incident_block(db, monday) == "2026-11-17"
+    row.summary = {
+        "last_reconcile_ok": True, "broker_managed_qty": 0, "program_ledger_qty": 0,
+        "account_open_order_qty": 0, "program_open_buy_qty": 0,
+        "open_sell_qty": 0, "unconfirmed_eod_qty": 0,
+    }
+    row.verified_at = datetime(2026, 12, 1, 2, 34, 11)
+    db.commit()
+    assert eod_incident_block(db, monday) == "2026-11-17"
