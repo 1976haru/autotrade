@@ -1,7 +1,7 @@
 """진입 설정 API + 진입 후보 / 탈락 집계 / 비교 API."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import timezone
 
 import pytest
 
