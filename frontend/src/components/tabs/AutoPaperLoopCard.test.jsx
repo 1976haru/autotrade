@@ -1008,7 +1008,7 @@ describe("<AutoPaperLoopCard>", () => {
       render(<AutoPaperLoopCard apiClient={api} pollIntervalMs={0} />);
       await waitFor(() => expect(api.autoPaperStatus).toHaveBeenCalled());
       // RUNNING 안내 문구가 보인다.
-      expect(screen.getByTestId("risk-profile-running-notice").textContent)
+      expect((await screen.findByTestId("risk-profile-running-notice")).textContent)
         .toMatch(/다음 tick|다음 판단/);
       // CONSERVATIVE 클릭 → 선택값이 CONSERVATIVE 로 변경된다 (RUNNING 중에도 가능).
       fireEvent.click(screen.getByTestId("risk-profile-card-CONSERVATIVE"));
