@@ -118,6 +118,8 @@ env 변수로 모든 위험 동작을 차단한다. 자세한 매트릭스는 [`
 | `KIS_PAPER_AUTO_ORDER_WINDOW_END` | `14:30` | 프로그램 신규 BUY 마감 (실효 = min(값, 정규장 마감−60분)). SELL 청산과 분리 |
 | `KIS_PAPER_EOD_STAGED_SYMBOLS_PER_STEP` | `2` | 15:00~15:15 단계적 청산 tick당 종목 수. EOD 자체는 *끌 수 없음*(V2 — 무력화 설정 제거, 강제청산 오프셋 [12,30]분 클램프) |
 | `KIS_PAPER_EOD_CLOSING_AUCTION_ORDERS_ENABLED` | `false` | 15:20~15:30 단일가 신규 청산 주문 (모의 접수 미확인 → 기본 OFF) |
+| 런타임 `entry_settings.entry_mode` | `observe_then_enter` | 모의 신규 BUY 앞단 필터(09:50 관찰·거래대금·갭·추격·레버리지). `legacy`=이전 동작. 매도·청산 무영향, `route_order` 체인 불변 |
+| 런타임 `daily_buy_count` | `10` | 일일 매수 횟수 1~20 (하드캡 `PAPER_MAX_BUYS_PER_DAY=20`, 다음 승인부터 적용). 동시 보유 하드캡 `PAPER_MAX_POSITIONS=10` |
 
 ## 다층 안전 가드
 
@@ -191,6 +193,7 @@ docs/
 - **백테스트·전략검증 연구기록 (read-only, 실측 기록 — archive 참조)** — #46~#48/6-0x(Council 백테스트·Walk-forward·스트레스), BUILD-01/02A/02B, STRATEGY-VALIDATION-01, REAL-DATA-*, INTRADAY-DATA-01/02, REAL-INTRADAY-TEST-01, KIS-INTRADAY-100/1Y/ROBUST/60D/FORWARD/DECOMPOSITION, WF-6M-50SYMBOLS·ROOT-CAUSE. **연구/백테스트 결과이며 실전매매 권고가 아님.** 상세: [archive](docs/claude_md_changelog_archive.md), [`docs/strategy_potential_validation.md`](docs/strategy_potential_validation.md) 등
 - **EXE/Desktop/Installer** — #53/7-01 sidecar 상태, #54/7-02 Universe 표시, #55/7-03 portfolio 소스, #56/7-04 로그 뷰어, #57/7-05 버전 표시, #63/8-01 preflight, #68/8-06 운영자 매뉴얼, #69/8-07 runbook, #86~#89 Tauri 패키징·KIS Paper one-click, INSTALL-UX-FIX-01, Desktop Release Workflow(수동 trigger·Windows only·LIVE flag true 0건). [`docs/desktop_packaging.md`](docs/desktop_packaging.md), [`docs/user_manual.md`](docs/user_manual.md), [`docs/runbook.md`](docs/runbook.md)
 - **KIS Paper 당일 청산형 단타 (INTRADAY-FLAT-BY-CLOSE-V1)** — 14:30 신규 BUY 마감(모든 진입점 서버 시계 재검증), BUY/NORMAL_EXIT/EOD_FORCED_EXIT 목적별 게이트, 15:15 EOD coordinator(DB lease·결정적 client_order_id·KIS 잔고/일별체결 대조, FLAT_CONFIRMED/FLATTEN_INCOMPLETE), KRX 휴장일 달력. 취소 주문 미구현(BLOCKER). [`docs/kis_paper_intraday_flat_by_close.md`](docs/kis_paper_intraday_flat_by_close.md)
+- **KIS Paper 최대 10종목 + 관찰 후 진입 (OBSERVE-THEN-ENTER)** — 동시 보유 10·일일 매수 1~20, 신규 BUY 전용 G0~G6 필터(driver_bridge 후보 단계, 줄이는 방향만), 사전 스윕, legacy 그림자 비교. [`docs/kis_paper_observe_then_enter.md`](docs/kis_paper_observe_then_enter.md)
 - **KIS 실시간 시세 ↔ Paper Auto Loop** — CONNECT-KIS-REALTIME-PRICE-TO-PAPER-AUTO-LOOP-V2: 4모드(VIRTUAL_ONLY/KIS_REALTIME_DRYRUN/KIS_REALTIME_PAPER_AUTO/SMOKE_TEST). `price_source="kis"`일 때만 KIS 모의주문 전송, mock 시세 전송 차단. `KIS_IS_PAPER=true`·`broker_order_type=KIS_PAPER` 유지. archive 블록1 참조
 
 ## 변경 시 동기화

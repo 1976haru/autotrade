@@ -84,6 +84,26 @@ def safe_default_flags(monkeypatch):
     get_settings.cache_clear()
 
 
+# feat/max10-observe-then-enter: 진입 모드 기본값은 운영에서 observe_then_enter 이다.
+#   *기존* 테스트는 "legacy = 변경 전과 동일한 결정" 의 증거로 legacy 기본값에서 돈다.
+#   새 진입 모드 테스트 모듈만 운영 기본값(observe_then_enter)을 그대로 쓴다.
+_OBSERVE_ENTRY_TEST_MODULES = {
+    "test_entry_filters", "test_entry_open_time", "test_gap_observe_vote",
+    "test_universe_presweep", "test_flow_availability", "test_shadow_legacy_log",
+    "test_entry_no_rank_cutoff", "test_gate_mode_switches", "test_entry_scan_integration",
+    "test_entry_config_api",
+}
+
+
+@pytest.fixture(autouse=True)
+def _legacy_entry_mode_for_pre_existing_tests(request, monkeypatch):
+    module_name = request.module.__name__.rsplit(".", 1)[-1]
+    if module_name in _OBSERVE_ENTRY_TEST_MODULES:
+        return
+    from app.kis_paper import entry_config
+    monkeypatch.setattr(entry_config, "DEFAULT_ENTRY_MODE", "legacy")
+
+
 @pytest.fixture(autouse=True)
 def _reset_process_emergency_session_block():
     """one_click_session 의 프로세스 내 긴급정지 차단 표식이 테스트 사이에 새지 않게."""

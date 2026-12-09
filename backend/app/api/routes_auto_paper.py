@@ -173,7 +173,7 @@ class _PaperCapitalSettingsBody(BaseModel):
 
     total_paper_capital:    int   | None = Field(None, ge=1, le=TOTAL_PAPER_BUDGET_MAX)
     per_symbol_allocation:  int   | None = Field(None, ge=1, le=2_000_000)
-    max_positions:          int   | None = Field(None, ge=1, le=5)
+    max_positions:          int   | None = Field(None, ge=1, le=10)
     max_daily_buy_amount:   int   | None = Field(None, ge=1, le=DAILY_BUY_LIMIT_MAX)
     max_symbol_weight_pct:  float | None = Field(None, gt=0, le=1)
     allow_additional_buy:   bool  | None = Field(None)
@@ -1998,7 +1998,18 @@ def validate_paper_capital_settings_endpoint(
             and body.per_symbol_allocation > body.total_paper_capital:
         raise HTTPException(status_code=422, detail="per_symbol_allocation_exceeds_total_budget")
     risk_profile_value = _policy_for(body.risk_profile).profile.value
+    from app.kis_paper.order_limits import budget_position_warning
+    budget_warning = None
+    if (body.total_paper_capital is not None and body.per_symbol_allocation is not None
+            and body.max_positions is not None):
+        budget_warning = budget_position_warning(
+            total_budget_krw=body.total_paper_capital,
+            per_symbol_krw=body.per_symbol_allocation,
+            max_positions=body.max_positions,
+        )
     return {
+        "budget_warning":        budget_warning,
+        "limits_apply_note":     "변경은 다음 승인부터 적용돼요.",
         "total_paper_capital":   body.total_paper_capital,
         "per_symbol_allocation": body.per_symbol_allocation,
         "max_positions":         body.max_positions,
@@ -2068,6 +2079,12 @@ def _paper_capital_settings_response(res) -> dict:
         "total_paper_capital": int(effective_total_paper_budget()),
     })
     payload["settings"] = values
+    from app.kis_paper.order_limits import budget_position_warning
+    payload["budget_warning"] = budget_position_warning(
+        total_budget_krw=values["total_paper_capital"],
+        per_symbol_krw=values["per_symbol_allocation"],
+        max_positions=values["max_positions"],
+    )
     payload["effective_order_policy"] = {
         "total_paper_capital": values["total_paper_capital"],
         "per_symbol_allocation": values["per_symbol_allocation"],

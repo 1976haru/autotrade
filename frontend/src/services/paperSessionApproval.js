@@ -94,7 +94,13 @@ export async function ensurePaperSessionApproval({ api, capitalSettings, confirm
   if (reusable) return { ok: true, reused: true, targetDate, isNextSession };
 
   const perSymbol = Number(capitalSettings?.perSymbolAllocation || capitalSettings?.per_symbol_krw || 0);
-  const maxPositions = Number(capitalSettings?.maxPositions || capitalSettings?.max_positions || 0);
+  // 런타임 설정(SSOT, 하드 상한 10 적용 후)을 우선 — 승인 팝업이 실제 한도와 어긋나지 않게.
+  const maxPositions = Number(
+    runtime?.paper_entry_limits?.max_positions
+    ?? runtime?.max_concurrent_positions?.value
+    ?? (capitalSettings?.maxPositions || capitalSettings?.max_positions || 0),
+  );
+  const buyCount = runtime?.paper_entry_limits?.daily_buy_count ?? runtime?.daily_buy_count?.value;
   const daily = configuredDaily ?? Number(capitalSettings?.maxDailyBuyAmount || capitalSettings?.daily_buy_limit_krw || 0);
   const total = configuredTotal ?? Number(capitalSettings?.totalPaperCapital || capitalSettings?.total_budget_krw || 0);
   const dayLabel = isNextSession ? `${targetDate} (다음 거래일)` : targetDate;
@@ -103,6 +109,7 @@ export async function ensurePaperSessionApproval({ api, capitalSettings, confirm
     `KIS 모의계좌 자동매매 승인 (${dayLabel})\n\n`
     + `${when} 실제 KIS PAPER 매수·매도 주문이 자동 전송될 수 있습니다.\n`
     + `종목당 목표 ${perSymbol.toLocaleString()}원, 최대 ${maxPositions}종목, `
+    + (buyCount != null ? `일일 매수 최대 ${buyCount}회, ` : "")
     + `일일 매수 한도 ${daily.toLocaleString()}원, 총 PAPER 운용 예산 ${total.toLocaleString()}원\n\n`
     + "LIVE 계좌 주문은 허용되지 않습니다. 승인하시겠습니까?",
   );

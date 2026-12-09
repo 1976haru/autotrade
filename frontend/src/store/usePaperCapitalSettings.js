@@ -48,7 +48,7 @@ export const DEFAULT_PAPER_CAPITAL_SETTINGS = Object.freeze({
 export const PAPER_CAPITAL_LIMITS = Object.freeze({
   totalPaperCapital:   { min: 100_000,   max: 50_000_000 },
   perSymbolAllocation: { min: 1_000_000, max: 2_000_000 },
-  maxPositions:        { min: 1,         max: 5 },
+  maxPositions:        { min: 1,         max: 10 },
   maxDailyBuyAmount:   { min: 10_000,    max: 50_000_000 },
   maxSymbolWeightPct:  { min: 0,         max: 1,   exclusiveMin: true },
 });
@@ -68,6 +68,8 @@ export const PAPER_CAPITAL_PRESETS = Object.freeze({
   maxPositions: [
     { label: "3개", value: 3 },
     { label: "5개", value: 5 },
+    { label: "7개", value: 7 },
+    { label: "10개", value: 10 },
   ],
   maxDailyBuyAmount: [
     { label: "300만원", value: 3_000_000 },
@@ -142,7 +144,7 @@ export function normalizePaperCapitalSettings(input) {
     if (_isInt(v) && v >= min && v <= max) {
       out.maxPositions = v;
     } else {
-      errors.push("최대 보유 종목 수는 1개 이상 5개 이하의 정수여야 합니다.");
+      errors.push("최대 보유 종목 수는 1개 이상 10개 이하의 정수여야 합니다.");
     }
   }
 

@@ -81,6 +81,9 @@ class StrategyMarketInput:
     avg_volume:          float | None = None
     market_regime:       str = "UNKNOWN"             # TREND_UP/DOWN/SIDEWAYS/HIGH_VOLATILITY/UNKNOWN
     regime_decision:     str = "ALLOW"               # ALLOW/REDUCE_SIZE/WATCH_ONLY/BLOCK_NEW_BUY
+    # 관찰 후 진입(observe_then_enter): 개장 후 경과 분. None = legacy(시각 무관 기존 동작).
+    minutes_since_open:  float | None = None
+    gap_observe_minutes: float = 60.0
 
 
 @dataclass(frozen=True)
@@ -372,6 +375,12 @@ def evaluate_gap(inp: StrategyMarketInput) -> StrategyVote:
     gap = (inp.open_price - inp.prev_close) / inp.prev_close
     sc = _score_from_magnitude(gap, full_at=0.05)
     cur = inp.current_price if inp.current_price is not None else inp.open_price
+    if (gap > 0.02 and cur >= inp.open_price and inp.minutes_since_open is not None
+            and inp.minutes_since_open < inp.gap_observe_minutes):
+        # 관찰 후 진입: 전날 호재 갭상승은 개장 후 관찰 시간(기본 60분) 동안 추격하지 않는다.
+        return StrategyVote("GAP", CouncilAction.HOLD, 0.3, sc,
+                            f"갭상승 +{gap*100:.1f}% — 개장 {inp.gap_observe_minutes:.0f}분 관찰 중",
+                            reason_code="GAP_OBSERVING")
     if gap > 0.02 and cur >= inp.open_price:
         return StrategyVote("GAP", CouncilAction.BUY, _clamp01(0.5 + gap * 5), sc,
                             f"갭상승 +{gap*100:.1f}% gap-and-go",

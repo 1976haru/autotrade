@@ -166,7 +166,9 @@ class TestValidation:
         assert validate_paper_capital_settings({"max_positions": True})[1]
         out, errors = validate_paper_capital_settings({"max_positions": 5})
         assert out["max_positions"] == 5 and errors == []
-        assert validate_paper_capital_settings({"max_positions": 10})[1]
+        out, errors = validate_paper_capital_settings({"max_positions": 10})
+        assert out["max_positions"] == 10 and errors == []
+        assert validate_paper_capital_settings({"max_positions": 11})[1]
 
     def test_weight_pct_bounds(self):
         assert validate_paper_capital_settings({"max_symbol_weight_pct": 0})[1]

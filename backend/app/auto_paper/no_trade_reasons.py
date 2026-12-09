@@ -70,13 +70,28 @@ NO_TRADE_REASON_TITLES_KO: dict[str, str] = {
     "MAX_POSITIONS_REACHED":      "최대 보유 종목 수에 도달하여 매수 차단",
     "INSUFFICIENT_PAPER_CASH":    "남은 Paper 현금이 부족하여 매수 차단",
     "MIN_LOT_NOT_AFFORDABLE":     "1주 가격이 투자한도 초과로 제외",
+    # 관찰 후 진입(OBSERVE_THEN_ENTER) — 신규 BUY 앞단 필터 (entry_filters 와 동일 문구 계열).
+    "ENTRY_OBSERVING":            "관찰 중 — 진입 시작 시각 전이라 매수하지 않음",
+    "ENTRY_LOW_TRADING_VALUE":    "거래 부진 — 거래대금·평소 대비 속도가 기준 미만이라 매수하지 않음",
+    "ENTRY_VALUE_STALE":          "거래대금 시세가 오래돼 이번 틱 판정 보류",
+    "ENTRY_FLOW_SELLING":         "기관·프로그램 동반 순매도라 매수하지 않음",
+    "ENTRY_NO_FLOW_CONFIRM":      "기관·프로그램 매수세가 확인되지 않아 매수하지 않음(엄격 모드)",
+    "ENTRY_FLOW_DATA_UNAVAILABLE": "수급 데이터가 없어 매수하지 않음(수급 데이터 필수 설정)",
+    "ENTRY_GAP_OBSERVING":        "갭상승 종목 관찰 중 — 개장 후 관찰 시간이 지나야 매수",
+    "ENTRY_GAP_NOT_HELD":         "갭상승 수준을 유지하지 못해 매수하지 않음",
+    "ENTRY_CHASE_BLOCKED":        "추격 매수 금지 — 급등·VWAP 이격·상한가 근접",
+    "ENTRY_THEME_NOT_LEADING":    "주도 테마가 아니라 매수하지 않음(엄격 모드)",
+    "ENTRY_LEVERAGED_EXCLUDED":   "레버리지·인버스 상품은 신규 매수하지 않음",
     # fallback.
     "UNKNOWN":                    "알 수 없는 사유로 거래하지 않음",
 }
 
+_ENTRY_CODES = tuple(k for k in NO_TRADE_REASON_TITLES_KO if k.startswith("ENTRY_"))
+
 
 # blocked_reasons 에 없는 *추가* code 의 category / severity.
 _EXTRA_CATEGORY: dict[str, str] = {
+    **{c: "entry_filter" for c in _ENTRY_CODES},
     "NO_SIGNAL":                "strategy",
     "BLOCKED_BY_KIS_READINESS": "permission",
     "EXIT_PLAN_MISSING":        "risk",
@@ -85,6 +100,7 @@ _EXTRA_CATEGORY: dict[str, str] = {
 }
 
 _EXTRA_SEVERITY: dict[str, str] = {
+    **{c: "info" for c in _ENTRY_CODES},
     "NO_SIGNAL":                "info",
     "BLOCKED_BY_KIS_READINESS": "warning",
     "EXIT_PLAN_MISSING":        "blocked",

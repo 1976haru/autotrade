@@ -36,6 +36,8 @@ class _RuntimeConfigBody(BaseModel):
     # 종목 풀 확장 — 단계(100/200/400) + 소스(auto/watchlist). cap 은 미포함(고정).
     universe_size:            int | None = Field(None)
     universe_mode:            str | None = Field(None)
+    # 2026-12-09: 일일 신규 매수 *횟수* (1~20, 기본 10 — kis_paper_auto_max_orders_per_day).
+    daily_buy_count:          int | None = Field(None)
 
 
 class _ProfileBody(BaseModel):
@@ -84,6 +86,12 @@ def _with_paper_entry_limits(cfg: dict, db: Session) -> dict:
         "max_positions": limits.max_positions,
         "daily_buy_count": limits.daily_buy_count,
     }
+    from app.kis_paper.order_limits import budget_position_warning
+    cfg["paper_budget_warning"] = budget_position_warning(
+        total_budget_krw=limits.total_budget_krw, per_symbol_krw=limits.per_symbol_krw,
+        max_positions=limits.max_positions, cost_reserve_bps=limits.cost_reserve_bps,
+    )
+    cfg["limits_apply_note"] = "변경은 다음 승인부터 적용돼요(오늘 승인된 일일 매수 횟수·금액 한도는 그대로)."
     return cfg
 
 
@@ -134,7 +142,8 @@ def put_runtime_config_endpoint(
             and body.stop_loss_pct is None and body.take_profit_pct is None
             and body.daily_buy_limit_krw is None
             and body.total_paper_budget_krw is None
-            and body.universe_size is None and body.universe_mode is None):
+            and body.universe_size is None and body.universe_mode is None
+            and body.daily_buy_count is None):
         raise HTTPException(
             status_code=400,
             detail="바꿀 값을 하나 이상 보내주세요 (동시진입 종목 수 / 종목당 투자금 / 손절 / 익절 / 일일 매수 한도 / 종목 풀 / 유니버스 소스).",
@@ -149,6 +158,7 @@ def put_runtime_config_endpoint(
             total_paper_budget_krw=body.total_paper_budget_krw,
             universe_size=body.universe_size,
             universe_mode=body.universe_mode,
+            daily_buy_count=body.daily_buy_count,
         )
     except RuntimeConfigValidationError as exc:
         # 일상 한국어 메시지 그대로 400 으로 전달.
@@ -162,3 +172,38 @@ def put_runtime_config_endpoint(
         pass
 
     return _with_paper_entry_limits(result, db)
+
+
+# ── 관찰 후 진입(OBSERVE_THEN_ENTER) 진입 설정 ─────────────────────────────────
+
+
+@router.get("/runtime-config/entry")
+def get_entry_config_endpoint() -> dict:
+    from app.kis_paper.entry_config import entry_config_payload
+    return entry_config_payload()
+
+
+@router.put("/runtime-config/entry")
+def put_entry_config_endpoint(
+    body: dict,
+    db: Session = Depends(get_db),
+    x_event_source: str = Header("operator"),
+) -> dict:
+    """진입 조건 변경 — 다음 스캔 틱부터 반영. 신규 BUY 를 *줄이는* 필터 설정만 다룬다
+    (안전 플래그·주문 경로·하드 상한 미접촉)."""
+    from app.core.runtime_config import set_entry_settings
+    from app.kis_paper.entry_config import EntryConfigValidationError, entry_config_payload
+    if not isinstance(body, dict) or not body:
+        raise HTTPException(status_code=400, detail="바꿀 진입 설정을 하나 이상 보내주세요.")
+    try:
+        diff = set_entry_settings(body)
+    except EntryConfigValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        from app.core.runtime_config_activity import record_runtime_config_changes
+        record_runtime_config_changes(db, diff.get("changes") or [], source=x_event_source)
+    except Exception:  # noqa: BLE001 — 기록 실패가 저장을 무효화하지 않는다.
+        pass
+    out = entry_config_payload()
+    out["changes"] = diff.get("changes") or []
+    return out
