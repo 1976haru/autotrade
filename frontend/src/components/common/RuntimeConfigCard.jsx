@@ -2,13 +2,15 @@ import { useEffect, useState } from "react";
 
 import { backendApi } from "../../services/backend/client";
 import { fmtKRW, nowKstHm } from "../../utils/format";
+import { budgetPositionWarning } from "../../utils/budgetWarning";
+
+export { budgetPositionWarning };
 
 const BUDGET_STEP = 100_000; // 10만 단위
 const PCT_STEP = 0.5;        // C1: 손절/익절 0.5% 단위
 const DAILY_STEP = 1_000_000; // T2: 일일 매수 한도 100만 단위
 const BUDGET_PRESETS = [10_000_000, 20_000_000, 30_000_000, 50_000_000];
 const _round1 = (v) => Math.round(v * 10) / 10;   // 0.1% 정밀도 보존
-
 export function RuntimeConfigCard({ config, onSaved, api = backendApi }) {
   const mcMeta = config?.max_concurrent_positions;
   const budMeta = config?.per_stock_budget;
@@ -18,6 +20,7 @@ export function RuntimeConfigCard({ config, onSaved, api = backendApi }) {
   const dlRaw = config?.daily_buy_limit_krw;
   const dlMeta = (dlRaw && typeof dlRaw === "object") ? dlRaw : null;
   const totalMeta = config?.total_paper_budget_krw;
+  const dbcMeta = config?.daily_buy_count;   // 일일 매수 *횟수* (1~20, 기본 10)
   const entryLimits = config?.paper_entry_limits;
   const effMc = mcMeta?.value;
   const effBud = budMeta?.value;
@@ -47,6 +50,8 @@ export function RuntimeConfigCard({ config, onSaved, api = backendApi }) {
   const [total, setTotal] = useState(totalMeta?.value ?? 10_000_000);
   const [usz, setUsz] = useState(effUsz ?? 100);
   const [um, setUm] = useState(effUm ?? "auto");
+  const effDbc = dbcMeta?.value;
+  const [dbc, setDbc] = useState(effDbc ?? 10);
   const [note, setNote] = useState(null); // { kind: "ok"|"err", text }
   const [saving, setSaving] = useState(false);
 
@@ -60,6 +65,9 @@ export function RuntimeConfigCard({ config, onSaved, api = backendApi }) {
   useEffect(() => { if (effTotal != null) setTotal(effTotal); }, [effTotal]);
   useEffect(() => { if (effUsz != null) setUsz(effUsz); }, [effUsz]);
   useEffect(() => { if (effUm != null) setUm(effUm); }, [effUm]);
+  useEffect(() => { if (effDbc != null) setDbc(effDbc); }, [effDbc]);
+  const DBC_MIN = dbcMeta?.min ?? 1, DBC_MAX = dbcMeta?.max ?? 20;
+  const clampDbc = (v) => Math.max(DBC_MIN, Math.min(DBC_MAX, v));
 
   const clampMc = (v) => Math.max(MC_MIN, Math.min(MC_MAX, v));
   const clampBud = (v) => Math.max(BUD_MIN, Math.min(BUD_MAX, Math.round(v / BUDGET_STEP) * BUDGET_STEP));
@@ -72,7 +80,11 @@ export function RuntimeConfigCard({ config, onSaved, api = backendApi }) {
   const dlDirty = dlMeta != null && dl !== effDl;
   const uniDirty = (uszMeta != null && usz !== effUsz) || (umMeta != null && um !== effUm);
   const totalDirty = totalMeta != null && total !== totalMeta.value;
-  const dirty = (effMc != null && effBud != null && (mc !== effMc || bud !== effBud)) || stDirty || dlDirty || totalDirty || uniDirty;
+  const dbcDirty = dbcMeta != null && dbc !== effDbc;
+  const dirty = (effMc != null && effBud != null && (mc !== effMc || bud !== effBud)) || stDirty || dlDirty || totalDirty || uniDirty || dbcDirty;
+  const budgetWarning = budgetPositionWarning({
+    total: totalMeta ? total : config?.paper_entry_limits?.total_budget_krw, perSymbol: bud, positions: mc,
+  });
   const dailyApplied = entryLimits?.daily_buy_krw ?? effDl;
   const totalApplied = entryLimits?.total_budget_krw ?? totalMeta?.value ?? dailyApplied;
   const buyCount = entryLimits?.daily_buy_count ?? 10;
@@ -89,6 +101,7 @@ export function RuntimeConfigCard({ config, onSaved, api = backendApi }) {
       if (slMeta && tpMeta) { payload.stop_loss_pct = sl; payload.take_profit_pct = tp; }
       if (dlDirty) { payload.daily_buy_limit_krw = dl; }
       if (totalDirty) { payload.total_paper_budget_krw = total; }
+      if (dbcDirty) { payload.daily_buy_count = dbc; }
       if (uszMeta) { payload.universe_size = usz; }
       if (umMeta) { payload.universe_mode = um; }
       const res = await api.runtimeConfigPut(payload);
@@ -235,6 +248,33 @@ export function RuntimeConfigCard({ config, onSaved, api = backendApi }) {
         </div>
       )}
 
+      {/* 일일 매수 횟수 (1~20, 기본 10) — 청산된 자리를 다시 채우려면 늘린다. */}
+      {dbcMeta && (
+        <div style={rowStyle}>
+          <span style={{ fontSize: 14, color: "#2a1418", fontWeight: 700 }}>일일 매수 횟수</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button type="button" data-testid="rtcfg-dbc-dec" style={stepBtn}
+              onClick={() => setDbc((v) => clampDbc(v - 1))} disabled={dbc <= DBC_MIN}>−</button>
+            <span data-testid="rtcfg-dbc-value" style={valBox}>{dbc}회</span>
+            <button type="button" data-testid="rtcfg-dbc-inc" style={stepBtn}
+              onClick={() => setDbc((v) => clampDbc(v + 1))} disabled={dbc >= DBC_MAX}>+</button>
+          </div>
+        </div>
+      )}
+      {dbcMeta && mc >= 8 && dbc < 15 && (
+        <div data-testid="rtcfg-dbc-hint" style={{ fontSize: 12.5, color: "rgba(40,20,24,.7)", marginTop: 6 }}>
+          동시 {mc}종목이면 일일 매수 횟수를 15~20으로 두면 청산된 자리를 다시 채울 수 있어요.
+        </div>
+      )}
+      {budgetWarning && (
+        <div data-testid="rtcfg-budget-warning" role="alert" style={{
+          marginTop: 8, fontSize: 12.5, fontWeight: 700, lineHeight: 1.5, borderRadius: 8,
+          padding: "8px 10px", background: "rgba(230,170,40,.22)", color: "#6b4a00",
+        }}>
+          ⚠ {budgetWarning}
+        </div>
+      )}
+
       {/* 종목 풀 확장 — universe_mode(자동/관심종목) + universe_size(100/200/400). */}
       {umMeta && (
         <div style={rowStyle}>
@@ -291,6 +331,7 @@ export function RuntimeConfigCard({ config, onSaved, api = backendApi }) {
         <div>
           주문당 최대 {fmtKRW(orderCap)}원 · 동시 보유 최대 {positionCap}종목 · 일일 매수 최대 {buyCount}회
         </div>
+        <div data-testid="rtcfg-apply-note">변경은 다음 승인부터 적용돼요(오늘 승인된 일일 매수 횟수·금액 한도는 그대로).</div>
         <div>
           한도 기준 신규 보유에 투입 가능한 금액은 0~{fmtKRW(entryCap)}원이에요.
           보유 종목을 매도해 다시 매수할 경우 일일 누적 상한 추정치는 {fmtKRW(turnoverCap)}원이에요.

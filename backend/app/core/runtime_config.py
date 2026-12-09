@@ -43,7 +43,7 @@ _log = logging.getLogger("autotrade.runtime_config")
 # 런타임 오버라이드 정수 키. T2(2026-06-12): daily_buy_limit_krw 추가 — 100종목
 #   확장 대응(종목수·투자금과 동일 메커니즘, 화이트리스트 확장). 안전 플래그 미포함.
 _INT_KEYS = ("max_concurrent_positions", "per_stock_budget", "daily_buy_limit_krw",
-             "total_paper_budget_krw")
+             "total_paper_budget_krw", "daily_buy_count")
 # C1(2026-06-10): 손절/익절 % 도 런타임 오버라이드 대상(양수 magnitude — 손절 2.0=−2%).
 _FLOAT_KEYS = ("stop_loss_pct", "take_profit_pct")
 _PROFILE_KEY = "active_profile"
@@ -52,6 +52,8 @@ _PROFILE_KEY = "active_profile"
 _UNIVERSE_SIZE_KEY = "universe_size"
 _UNIVERSE_MODE_KEY = "universe_mode"
 _THEME_EXCLUSIONS_KEY = "theme_exclusions"
+# 관찰 후 진입(OBSERVE_THEN_ENTER) 설정 묶음 — 키 검증은 app.kis_paper.entry_config 가 한다.
+_ENTRY_SETTINGS_KEY = "entry_settings"
 # 화이트리스트(이 키들 외 저장 거부). 안전 플래그/confidence/cap 미포함.
 _OVERRIDE_KEYS = (*_INT_KEYS, *_FLOAT_KEYS, _PROFILE_KEY,
                   _UNIVERSE_SIZE_KEY, _UNIVERSE_MODE_KEY)
@@ -63,7 +65,11 @@ DEFAULT_UNIVERSE_MODE = "auto"
 
 # 검증 범위 (서버 측 필수 — 프론트 검증만으로 불충분).
 # 2026-06-15: 동시진입 상한 10→15 (분산 확대 — 종목당 200만×15=3,000만, 일일한도 내).
-MAX_CONCURRENT_MIN, MAX_CONCURRENT_MAX = 1, 5
+# 2026-12-09: 상한 5→10 (feat/max10-observe-then-enter). PAPER 하드 상한과 동일.
+MAX_CONCURRENT_MIN, MAX_CONCURRENT_MAX = 1, 10
+# 일일 *매수 횟수* (kis_paper_auto_max_orders_per_day 의 런타임 오버라이드, R1 패턴).
+#   상한 20 = PAPER_MAX_BUYS_PER_DAY. 기본값은 config(10) 그대로.
+DAILY_BUY_COUNT_MIN, DAILY_BUY_COUNT_MAX = 1, 20
 PER_STOCK_BUDGET_MIN, PER_STOCK_BUDGET_MAX = 1_000_000, 2_000_000  # 100만 ~ 200만 원
 STOP_LOSS_PCT_MIN, STOP_LOSS_PCT_MAX = 0.5, 10.0     # 손절 -0.5% ~ -10% (magnitude)
 TAKE_PROFIT_PCT_MIN, TAKE_PROFIT_PCT_MAX = 0.5, 20.0  # 익절 +0.5% ~ +20%
@@ -76,6 +82,7 @@ _INT_RANGES = {
     "per_stock_budget": (PER_STOCK_BUDGET_MIN, PER_STOCK_BUDGET_MAX),
     "daily_buy_limit_krw": (DAILY_BUY_LIMIT_MIN, DAILY_BUY_LIMIT_MAX),
     "total_paper_budget_krw": (TOTAL_PAPER_BUDGET_MIN, TOTAL_PAPER_BUDGET_MAX),
+    "daily_buy_count": (DAILY_BUY_COUNT_MIN, DAILY_BUY_COUNT_MAX),
 }
 
 # S1: AI 운용 성향 — 런타임 전환 대상(보수/안정/공격).
@@ -202,6 +209,10 @@ def _load() -> dict[str, Any]:
                     ),
                 }
             clean[_THEME_EXCLUSIONS_KEY] = clean_exclusions
+        entry = raw.get(_ENTRY_SETTINGS_KEY)
+        if isinstance(entry, dict):
+            from app.kis_paper.entry_config import sanitize_persisted
+            clean[_ENTRY_SETTINGS_KEY] = sanitize_persisted(entry)
         if "updated_at" in raw and raw["updated_at"]:
             clean["updated_at"] = str(raw["updated_at"])
         _cache = clean
@@ -253,6 +264,16 @@ def effective_daily_buy_limit() -> int:
     # Ignore a legacy environment value (for example 3M) when there is no
     # operator-saved runtime override; it caused the UI/runtime split.
     return DEFAULT_DAILY_BUY_LIMIT_KRW
+
+
+def effective_daily_buy_count(settings: Any = None) -> int:
+    """일일 신규 매수 *횟수* — 런타임 오버라이드 > config(kis_paper_auto_max_orders_per_day).
+    PAPER 하드 상한(PAPER_MAX_BUYS_PER_DAY) 클램프는 order_limits 가 한다."""
+    ov = _load().get("daily_buy_count")
+    if ov is not None:
+        return int(ov)
+    s = settings if settings is not None else get_settings()
+    return int(getattr(s, "kis_paper_auto_max_orders_per_day", 10) or 0)
 
 
 def effective_total_paper_budget() -> int:
@@ -386,6 +407,38 @@ def set_theme_enabled(
     return effective_theme_exclusions(now_utc)
 
 
+def _load_entry_settings() -> dict[str, Any]:
+    """저장된 진입 설정(검증된 부분 dict). 없으면 {}."""
+    raw = _load().get(_ENTRY_SETTINGS_KEY)
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def set_entry_settings(partial: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+    """진입 설정 부분 갱신(검증 → 파일+캐시). 변경 전/후 diff 를 반환."""
+    from app.kis_paper.entry_config import effective_entry_config, validate_entry_settings
+
+    clean = validate_entry_settings(dict(partial or {}))
+    now = now or datetime.now(timezone.utc)
+    global _cache
+    with _lock:
+        before = effective_entry_config().to_dict()
+        cur = dict(_load())
+        merged = dict(cur.get(_ENTRY_SETTINGS_KEY) or {})
+        merged.update(clean)
+        cur[_ENTRY_SETTINGS_KEY] = merged
+        cur["updated_at"] = now.isoformat()
+        _persist(cur)
+        _cache = cur
+    after = effective_entry_config().to_dict()
+    return {
+        "before": before, "after": after,
+        "changes": [
+            {"key": k, "before": before[k], "after": after[k]}
+            for k in after if before.get(k) != after[k]
+        ],
+    }
+
+
 def _source(key: str) -> str:
     if _load().get(key) is not None:
         return "override"
@@ -439,6 +492,11 @@ def get_runtime_config() -> dict[str, Any]:
             "source": _source("total_paper_budget_krw"),
             "min": TOTAL_PAPER_BUDGET_MIN, "max": TOTAL_PAPER_BUDGET_MAX,
         },
+        "daily_buy_count": {
+            "value":  effective_daily_buy_count(),
+            "source": _source("daily_buy_count"),
+            "min":    DAILY_BUY_COUNT_MIN, "max": DAILY_BUY_COUNT_MAX,
+        },
         "active_profile": {
             "value":  effective_active_profile(),
             "source": _source(_PROFILE_KEY),
@@ -468,7 +526,8 @@ def _validate(max_concurrent_positions: int | None, per_stock_budget: int | None
               daily_buy_limit_krw: int | None = None,
               total_paper_budget_krw: int | None = None,
               universe_size: int | None = None,
-              universe_mode: str | None = None) -> None:
+              universe_mode: str | None = None,
+              daily_buy_count: int | None = None) -> None:
     if max_concurrent_positions is not None:
         v = int(max_concurrent_positions)
         if not (MAX_CONCURRENT_MIN <= v <= MAX_CONCURRENT_MAX):
@@ -486,6 +545,15 @@ def _validate(max_concurrent_positions: int | None, per_stock_budget: int | None
         if not (DAILY_BUY_LIMIT_MIN <= v <= DAILY_BUY_LIMIT_MAX):
             raise RuntimeConfigValidationError(
                 "일일 매수 한도는 1만 원 ~ 5,000만 원 사이여야 해요."
+            )
+    if daily_buy_count is not None:
+        try:
+            v = int(daily_buy_count)
+        except (TypeError, ValueError):
+            raise RuntimeConfigValidationError("일일 매수 횟수는 숫자여야 해요.")
+        if isinstance(daily_buy_count, bool) or not (DAILY_BUY_COUNT_MIN <= v <= DAILY_BUY_COUNT_MAX):
+            raise RuntimeConfigValidationError(
+                f"일일 매수 횟수는 {DAILY_BUY_COUNT_MIN}~{DAILY_BUY_COUNT_MAX}회 사이여야 해요."
             )
     if total_paper_budget_krw is not None and not (
         TOTAL_PAPER_BUDGET_MIN <= int(total_paper_budget_krw) <= TOTAL_PAPER_BUDGET_MAX
@@ -539,6 +607,7 @@ def set_runtime_overrides(
     total_paper_budget_krw: int | None = None,
     universe_size: int | None = None,
     universe_mode: str | None = None,
+    daily_buy_count: int | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """검증 통과 시 저장(파일 + 캐시). *저장 후 다시 읽은 실효값*(get_runtime_config) 반환.
@@ -547,7 +616,8 @@ def set_runtime_overrides(
     """
     _validate(max_concurrent_positions, per_stock_budget, active_profile,
               stop_loss_pct, take_profit_pct, daily_buy_limit_krw,
-              total_paper_budget_krw, universe_size, universe_mode)
+              total_paper_budget_krw, universe_size, universe_mode,
+              daily_buy_count)
     now = now or datetime.now(timezone.utc)
     with _lock:
         before = {
@@ -560,6 +630,7 @@ def set_runtime_overrides(
             "total_paper_budget_krw": effective_total_paper_budget(),
             "universe_size": effective_universe_size(),
             "universe_mode": effective_universe_mode(),
+            "daily_buy_count": effective_daily_buy_count(),
         }
         cur = dict(_load())
         if max_concurrent_positions is not None:
@@ -576,6 +647,8 @@ def set_runtime_overrides(
             cur["total_paper_budget_krw"] = int(total_paper_budget_krw)
         if active_profile is not None:
             cur[_PROFILE_KEY] = str(active_profile).strip().lower()
+        if daily_buy_count is not None:
+            cur["daily_buy_count"] = int(daily_buy_count)
         if universe_size is not None:
             cur[_UNIVERSE_SIZE_KEY] = int(universe_size)
         if universe_mode is not None:
@@ -601,11 +674,12 @@ def set_runtime_overrides(
         "total_paper_budget_krw": effective_total_paper_budget(),
         "universe_size": effective_universe_size(),
         "universe_mode": effective_universe_mode(),
+        "daily_buy_count": effective_daily_buy_count(),
     }
     changes: list[dict[str, Any]] = []
     for key in ("max_concurrent_positions", "per_stock_budget", "active_profile",
                 "stop_loss_pct", "take_profit_pct", "daily_buy_limit_krw",
-                "total_paper_budget_krw",
+                "total_paper_budget_krw", "daily_buy_count",
                 "universe_size", "universe_mode"):
         if before[key] != after[key]:
             changes.append({"key": key, "before": before[key], "after": after[key]})
@@ -632,7 +706,9 @@ __all__ = [
     "MAX_CONCURRENT_MIN", "MAX_CONCURRENT_MAX",
     "PER_STOCK_BUDGET_MIN", "PER_STOCK_BUDGET_MAX",
     "DAILY_BUY_LIMIT_MIN", "DAILY_BUY_LIMIT_MAX",
+    "DAILY_BUY_COUNT_MIN", "DAILY_BUY_COUNT_MAX",
     "overrides_path",
+    "effective_daily_buy_count",
     "VALID_PROFILES", "DEFAULT_PROFILE",
     "VALID_UNIVERSE_SIZES", "VALID_UNIVERSE_MODES", "DEFAULT_UNIVERSE_MODE",
     "effective_max_concurrent_positions",
@@ -644,6 +720,7 @@ __all__ = [
     "effective_theme_exclusions",
     "effective_disabled_theme_ids",
     "set_theme_enabled",
+    "set_entry_settings",
     "get_runtime_config",
     "set_runtime_overrides",
     "reset_runtime_overrides_for_tests",

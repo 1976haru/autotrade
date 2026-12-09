@@ -73,7 +73,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 _LIMITS = {
     "total_paper_capital":  (TOTAL_PAPER_BUDGET_MIN, TOTAL_PAPER_BUDGET_MAX),
     "per_symbol_allocation": (1_000_000, 2_000_000),
-    "max_positions":        (1, 5),
+    "max_positions":        (1, 10),
     "max_daily_buy_amount": (DAILY_BUY_LIMIT_MIN, DAILY_BUY_LIMIT_MAX),
 }
 

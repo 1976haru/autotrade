@@ -32,6 +32,7 @@ import {
   parsePctInput,
   usePaperCapitalSettings,
 } from "../../store/usePaperCapitalSettings";
+import { budgetPositionWarning } from "../../utils/budgetWarning";
 
 
 function _PresetRow({ presets, current, onPick, formatter, testid }) {
@@ -140,6 +141,11 @@ export function PaperCapitalSettingsCard({
   const onPickTotal = useCallback((v) => setField("totalPaperCapital", v), [setField]);
   const onPickPer   = useCallback((v) => setField("perSymbolAllocation", v), [setField]);
   const onPickMax   = useCallback((v) => setField("maxPositions", v), [setField]);
+  const _budgetWarn = budgetPositionWarning({
+    total: settings.totalPaperCapital,
+    perSymbol: settings.perSymbolAllocation,
+    positions: settings.maxPositions,
+  });
   const onPickDaily = useCallback((v) => setField("maxDailyBuyAmount", v), [setField]);
   const onPickPct   = useCallback((v) => {
     setField("maxSymbolWeightPct", v);
@@ -276,7 +282,7 @@ export function PaperCapitalSettingsCard({
       {/* 3. 최대 보유 종목 수 */}
       <_Field
         label="최대 보유 종목 수"
-        hint={`현재: ${settings.maxPositions}개 · 기본 5개`}
+        hint={`현재: ${settings.maxPositions}개 · 기본 5개 · 최대 10개`}
         testid="field-max-positions"
       >
         <_PresetRow
@@ -291,6 +297,17 @@ export function PaperCapitalSettingsCard({
           testid="input-max-positions"
           placeholder="직접 입력 (개수)"
         />
+        {_budgetWarn && (
+          <div data-testid="paper-capital-budget-warning" role="alert" style={{
+            marginTop: 6, fontSize: 12.5, fontWeight: 700, color: "#6b4a00",
+            background: "rgba(230,170,40,.22)", borderRadius: 8, padding: "6px 8px",
+          }}>
+            ⚠ {_budgetWarn}
+          </div>
+        )}
+        <div data-testid="paper-capital-apply-note" style={{ marginTop: 4, fontSize: 12, color: "rgba(40,20,24,.6)" }}>
+          변경은 다음 승인부터 적용돼요.
+        </div>
       </_Field>
 
       {/* 4. 일일 최대 매수금액 */}

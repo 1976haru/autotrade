@@ -48,6 +48,10 @@ def _message_ko(change: dict[str, Any]) -> str | None:
         return f"운영자가 익절을 +{_pct(before)} → +{_pct(after)}로 바꿨어요"
     if key == "daily_buy_limit_krw":
         return f"운영자가 일일 매수 한도를 {_man_won(before)} → {_man_won(after)}으로 바꿨어요"
+    if key == "daily_buy_count":
+        return f"운영자가 일일 매수 횟수를 {int(before)}회 → {int(after)}회로 바꿨어요"
+    if isinstance(key, str) and key.startswith("entry_"):
+        return f"운영자가 진입 조건({key})을 {before} → {after}(으)로 바꿨어요"
     return None
 
 
