@@ -1,0 +1,103 @@
+{
+  "data_dir": "C:/idea/connect ai/01 trade/autotrade/data/market/robust_intraday_5m",
+  "symbols": 35,
+  "days": 250,
+  "first_day": "2025-05-16",
+  "last_day": "2026-05-26",
+  "assumptions": {
+    "round_trip_cost": 0.0033,
+    "max_positions": 10,
+    "max_buys_per_day": 10,
+    "entry_fill": "signal bar close (optimistic)",
+    "exit": "council exit_plan stop-first, 15:15 EOD",
+    "excluded_gates": [
+      "G2 flow (no history)",
+      "G5 theme (no history)"
+    ]
+  },
+  "legacy": {
+    "trades": 1917,
+    "days": 250,
+    "buys_per_day": 7.668,
+    "win_rate": 0.2968,
+    "avg_net_pct": -0.6111,
+    "sum_net_pct": -1171.57,
+    "profit_factor": 0.412,
+    "max_drawdown_pct_points": -1171.57,
+    "rejections": {}
+  },
+  "observe_then_enter": {
+    "trades": 1581,
+    "days": 250,
+    "buys_per_day": 6.324,
+    "win_rate": 0.3517,
+    "avg_net_pct": -0.3754,
+    "sum_net_pct": -593.52,
+    "profit_factor": 0.549,
+    "max_drawdown_pct_points": -595.25,
+    "rejections": {
+      "ENTRY_LEVERAGED_EXCLUDED": 3039,
+      "ENTRY_GAP_NOT_HELD": 1685,
+      "ENTRY_CHASE_BLOCKED": 581,
+      "ENTRY_GAP_OBSERVING": 128,
+      "ENTRY_LOW_TRADING_VALUE": 5
+    }
+  },
+  "observe_vs_legacy_trades": 0.825,
+  "below_60pct": false,
+  "relaxation": [
+    {
+      "scenario": "기본 (09:50 · 거래대금 10억 · 갭 60분 · 추격 3%)",
+      "trades": 1581,
+      "buys_per_day": 6.324,
+      "win_rate": 0.3517,
+      "avg_net_pct": -0.3754,
+      "sum_net_pct": -593.52,
+      "profit_factor": 0.549,
+      "vs_legacy_trades": 0.825
+    },
+    {
+      "scenario": "추격 3% → 4%",
+      "trades": 1585,
+      "buys_per_day": 6.34,
+      "win_rate": 0.3514,
+      "avg_net_pct": -0.3763,
+      "sum_net_pct": -596.4,
+      "profit_factor": 0.549,
+      "vs_legacy_trades": 0.827
+    },
+    {
+      "scenario": "거래대금 10억 → 5억",
+      "trades": 1581,
+      "buys_per_day": 6.324,
+      "win_rate": 0.3517,
+      "avg_net_pct": -0.3754,
+      "sum_net_pct": -593.52,
+      "profit_factor": 0.549,
+      "vs_legacy_trades": 0.825
+    },
+    {
+      "scenario": "갭 관찰 60분 → 40분",
+      "trades": 1584,
+      "buys_per_day": 6.336,
+      "win_rate": 0.351,
+      "avg_net_pct": -0.3767,
+      "sum_net_pct": -596.74,
+      "profit_factor": 0.549,
+      "vs_legacy_trades": 0.826
+    },
+    {
+      "scenario": "세 가지 모두 완화",
+      "trades": 1587,
+      "buys_per_day": 6.348,
+      "win_rate": 0.3516,
+      "avg_net_pct": -0.372,
+      "sum_net_pct": -590.29,
+      "profit_factor": 0.554,
+      "vs_legacy_trades": 0.828
+    }
+  ],
+  "elapsed_sec": 38.0,
+  "research_only": true,
+  "is_live_authorization": false
+}

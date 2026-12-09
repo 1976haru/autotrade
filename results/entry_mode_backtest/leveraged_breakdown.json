@@ -1,0 +1,45 @@
+{
+  "legacy_ex_leveraged": {
+    "trades": 1852,
+    "days": 250,
+    "buys_per_day": 7.408,
+    "win_rate": 0.2927,
+    "avg_net_pct": -0.6272,
+    "sum_net_pct": -1161.64,
+    "profit_factor": 0.4,
+    "max_drawdown_pct_points": -1161.64,
+    "rejections": {}
+  },
+  "observe_ex_leveraged": {
+    "trades": 1581,
+    "days": 250,
+    "buys_per_day": 6.324,
+    "win_rate": 0.3517,
+    "avg_net_pct": -0.3754,
+    "sum_net_pct": -593.52,
+    "profit_factor": 0.549,
+    "max_drawdown_pct_points": -595.25,
+    "rejections": {
+      "ENTRY_GAP_NOT_HELD": 1685,
+      "ENTRY_CHASE_BLOCKED": 581,
+      "ENTRY_GAP_OBSERVING": 128,
+      "ENTRY_LOW_TRADING_VALUE": 5
+    }
+  },
+  "observe_g6_off_all": {
+    "trades": 1660,
+    "days": 250,
+    "buys_per_day": 6.64,
+    "win_rate": 0.3584,
+    "avg_net_pct": -0.3627,
+    "sum_net_pct": -602.1,
+    "profit_factor": 0.562,
+    "max_drawdown_pct_points": -605.15,
+    "rejections": {
+      "ENTRY_GAP_NOT_HELD": 1748,
+      "ENTRY_CHASE_BLOCKED": 689,
+      "ENTRY_GAP_OBSERVING": 138,
+      "ENTRY_LOW_TRADING_VALUE": 5
+    }
+  }
+}
