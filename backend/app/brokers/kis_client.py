@@ -434,6 +434,68 @@ class KisClient:
                 f"KIS time-dailychartprice endpoint returned {r.status_code}: {r.text[:200]}")
         return r.json()
 
+    async def inquire_daily_itemchartprice(
+        self, symbol: str, *, start_date: str, end_date: str, adjusted: bool = True,
+    ) -> dict:
+        """국내주식기간별시세(일봉) — read-only. TR FHKST03010100 (모의 도메인 지원 확인됨).
+
+        output2 각 행: stck_bsop_date, stck_clpr, acml_vol, acml_tr_pbmn(거래대금) 등.
+        호출 1회 최대 100봉. 주문 API 아님 — 공유 rate limiter 경유.
+        """
+        token = await self._ensure_token()
+        await self._throttle()
+        async with self._client() as client:
+            r = await client.get(
+                "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice",
+                params={
+                    "FID_COND_MRKT_DIV_CODE": "J",
+                    "FID_INPUT_ISCD":         symbol,
+                    "FID_INPUT_DATE_1":       start_date,
+                    "FID_INPUT_DATE_2":       end_date,
+                    "FID_PERIOD_DIV_CODE":    "D",
+                    "FID_ORG_ADJ_PRC":        "0" if adjusted else "1",
+                },
+                headers={
+                    "authorization": f"Bearer {token}",
+                    "appkey":        self.app_key,
+                    "appsecret":     self.app_secret,
+                    "tr_id":         "FHKST03010100",
+                    "custtype":      "P",
+                },
+            )
+        if r.status_code != 200:
+            raise KisApiError(f"KIS daily-itemchartprice endpoint returned {r.status_code}")
+        data = r.json()
+        self._raise_kis_response_error("daily_itemchartprice", data)
+        return data
+
+    async def inquire_investor_trend_estimate(self, symbol: str) -> dict:
+        """종목별 외인기관 추정가집계 — read-only. TR HHPTJ04160200.
+
+        장중 하루 4~5회(외국인 09:30, 기관 10:00, 11:20, 13:20, 14:30 ±10분) 갱신되는
+        *추정* 수량. 모의 도메인 지원 여부 미확인 — 호출자가 실패를 '데이터 없음'으로 처리.
+        output2 행: bsop_hour_gb, frgn_fake_ntby_qty, orgn_fake_ntby_qty, sum_fake_ntby_qty.
+        """
+        token = await self._ensure_token()
+        await self._throttle()
+        async with self._client() as client:
+            r = await client.get(
+                "/uapi/domestic-stock/v1/quotations/investor-trend-estimate",
+                params={"MKSC_SHRN_ISCD": symbol},
+                headers={
+                    "authorization": f"Bearer {token}",
+                    "appkey":        self.app_key,
+                    "appsecret":     self.app_secret,
+                    "tr_id":         "HHPTJ04160200",
+                    "custtype":      "P",
+                },
+            )
+        if r.status_code != 200:
+            raise KisApiError(f"KIS investor-trend-estimate endpoint returned {r.status_code}")
+        data = r.json()
+        self._raise_kis_response_error("investor_trend_estimate", data)
+        return data
+
     def _balance_tr_id(self) -> str:
         return "VTTC8434R" if self.is_paper else "TTTC8434R"
 

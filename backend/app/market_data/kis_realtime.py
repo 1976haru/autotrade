@@ -159,6 +159,11 @@ class KisRealtimeQuote:
     low:            float | None = None
     volume:         float | None = None
     vwap:           float | None = None
+    # feat/max10-observe-then-enter: 같은 inquire-price 응답에서 버리던 필드(관용 파싱).
+    trading_value:        float | None = None   # acml_tr_pbmn 누적 거래대금(원)
+    program_net_buy_qty:  float | None = None   # pgtr_ntby_qty 프로그램 순매수 수량
+    foreign_net_buy_qty:  float | None = None   # frgn_ntby_qty 외국인 순매수 수량(로그용)
+    day_change_rate:      float | None = None   # prdy_ctrt 전일 대비율(%)
     price_source:   str         = "kis"
     is_order_signal:        bool = False
     is_live_authorization:  bool = False
@@ -189,6 +194,10 @@ class KisRealtimeQuote:
             "low":            self.low,
             "volume":         self.volume,
             "vwap":           self.vwap,
+            "trading_value":        self.trading_value,
+            "program_net_buy_qty":  self.program_net_buy_qty,
+            "foreign_net_buy_qty":  self.foreign_net_buy_qty,
+            "day_change_rate":      self.day_change_rate,
             "price_source":   self.price_source,
             "is_order_signal":       self.is_order_signal,
             "is_live_authorization": self.is_live_authorization,
@@ -209,7 +218,17 @@ def _extract_snapshot(raw: dict) -> dict[str, float | None]:
         # #9: 거래정지 플래그(Y/N) — KIS inquire-price 에 거래소 타임스탬프가 없어
         #   stale 를 시각으로 못 재는 대신, 정지종목을 fail-closed 차단하는 근거.
         "temp_stop_yn": str(out.get("temp_stop_yn") or "").upper(),
+        # 진입 필터(G1/G2/G4)용 — 키 부재/빈값은 None. 기존 필드 의미 무변경.
+        "trading_value":       _to_float(out.get("acml_tr_pbmn")),
+        "program_net_buy_qty": _to_float(out.get("pgtr_ntby_qty")),
+        "foreign_net_buy_qty": _to_float(out.get("frgn_ntby_qty")),
+        "day_change_rate":     _to_float(out.get("prdy_ctrt")),
     }
+
+
+def _extra_fields(snap: dict) -> dict[str, float | None]:
+    return {k: snap.get(k) for k in (
+        "trading_value", "program_net_buy_qty", "foreign_net_buy_qty", "day_change_rate")}
 
 
 async def fetch_realtime_quote(
@@ -263,12 +282,14 @@ async def fetch_realtime_quote(
             is_stale=True, reason_message=status_message_ko(KIS_PRICE_STALE),
             open_price=snap["open_price"], prev_close=snap["prev_close"],
             high=snap["high"], low=snap["low"], volume=snap["volume"], vwap=snap["vwap"],
+            **_extra_fields(snap),
         )
     return KisRealtimeQuote(
         symbol=symbol, status=KIS_PRICE_OK, price=price, timestamp=ts, is_stale=False,
         reason_message=status_message_ko(KIS_PRICE_OK),
         open_price=snap["open_price"], prev_close=snap["prev_close"],
         high=snap["high"], low=snap["low"], volume=snap["volume"], vwap=snap["vwap"],
+        **_extra_fields(snap),
     )
 
 
