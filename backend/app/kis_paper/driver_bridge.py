@@ -24,6 +24,7 @@ from app.kis_paper.auto_executor import (
     execute_kis_paper_auto_order,
 )
 from app.kis_paper.readiness import evaluate_readiness
+from app.scheduler.market_clock import to_kst
 
 
 _log = logging.getLogger("autotrade.kis_paper.bridge")
@@ -679,6 +680,7 @@ async def kis_paper_realtime_scan_tick(
     client: Any = None,
     risk_profile: Any = None,
     _bot_owned_override: Any = _UNSET,
+    presweep_enabled: bool = True,
 ) -> dict[str, Any]:
     """KIS 실시간 시세 기반 *다종목* 스캔 1 tick.
 
@@ -734,6 +736,10 @@ async def kis_paper_realtime_scan_tick(
     if smoke:
         max_new_per_tick = 1
     smoke_qty = max(1, int(getattr(settings, "kis_paper_smoke_qty", 1) or 1))
+    # 관찰 후 진입 모드 (runtime_config entry_settings, 기본 observe_then_enter / legacy = 변경 전 동작).
+    from app.kis_paper.entry_config import effective_entry_config
+    entry_cfg = effective_entry_config()
+    _observe = bool(entry_cfg.observe)
 
     # INTRADAY-FLAT-BY-CLOSE V2: 15:00(precheck) 이후엔 청산을 EOD coordinator 가 단독
     #   소유 — 스캔 SELL 과 EOD SELL 이 같은 종목을 동시에 내는 중복 매도 차단.
@@ -839,6 +845,206 @@ async def kis_paper_realtime_scan_tick(
                 reason_message="KIS read-only 시세 client 가 없어 실시간 스캔을 진행하지 않습니다.",
             )
 
+        async def _process_order(symbol, final, council, quote, mi) -> None:
+            """BUY/SELL 1건 — 기존 사전가드·사이징·게이트 위임(legacy 와 동일 순서)."""
+            nonlocal orders_attempted, orders_submitted, daily_buy_used
+
+            price = int(quote.price or 0)
+            if final == CouncilAction.BUY:
+                # A single share above the approved per-symbol budget cannot
+                # be bought regardless of the account's aggregate cash. Avoid
+                # an unnecessary KIS capacity request and report the local
+                # budget constraint explicitly instead of calling it a KIS
+                # zero-quantity response.
+                if per_symbol_notional > 0 and price > per_symbol_notional:
+                    skipped.append({
+                        "symbol": symbol,
+                        "reason_code": "PRICE_EXCEEDS_ENTRY_NOTIONAL_LIMIT",
+                        "price_source": "kis",
+                        "price": price,
+                        "entry_notional_limit": per_symbol_notional,
+                        "minimum_shares": 1,
+                    })
+                    return
+                # Resolve state gates before issuing a capacity inquiry.
+                if not positions_verified:
+                    skipped.append({"symbol": symbol, "reason_code": "KIS_POSITIONS_UNVERIFIED",
+                                    "price_source": "kis"})
+                    return
+                if _buy_block_code is not None:
+                    skipped.append({"symbol": symbol, "reason_code": _buy_block_code,
+                                    "price_source": "kis"})
+                    return
+                if symbol in held_symbols:
+                    skipped.append({"symbol": symbol, "reason_code": "DUPLICATE_POSITION_BLOCKED"})
+                    return
+                if (len(held_symbols) + orders_submitted) >= max_concurrent:
+                    skipped.append({"symbol": symbol, "reason_code": "MAX_CONCURRENT_POSITIONS_REACHED"})
+                    return
+                if orders_submitted >= max_new_per_tick:
+                    skipped.append({"symbol": symbol, "reason_code": "MAX_NEW_POSITIONS_PER_TICK_REACHED"})
+                    return
+                # BUY 무변경 — 예산 ÷ 가격(신규 진입 사이징).
+                if _broker_is_kis_paper(broker):
+                    capacity_reader = getattr(broker, "get_orderable_buy_capacity", None)
+                    if not callable(capacity_reader):
+                        skipped.append({"symbol": symbol,
+                                        "reason_code": "KIS_ORDERABLE_CAPACITY_UNAVAILABLE",
+                                        "price_source": "kis"})
+                        return
+                    try:
+                        capacity = await capacity_reader(symbol=symbol, price=price)
+                        from app.kis_paper.order_limits import safe_market_buy_quantity
+                        qty = safe_market_buy_quantity(
+                            target_budget_krw=per_symbol_notional,
+                            quote_price_krw=price,
+                            calculation_price_krw=int(capacity["calculation_price_krw"]),
+                            no_credit_buy_quantity=int(capacity["no_credit_buy_quantity"]),
+                            no_credit_buy_amount_krw=int(capacity["no_credit_buy_amount_krw"]),
+                            orderable_cash_krw=int(capacity["orderable_cash_krw"]),
+                            cost_reserve_bps=paper_limits.cost_reserve_bps,
+                        )
+                        if smoke:
+                            qty = min(qty, max(0, int(smoke_qty)))
+                    except Exception as exc:  # fail closed on missing/invalid KIS capacity
+                        skipped.append({"symbol": symbol,
+                                        "reason_code": f"KIS_ORDERABLE_CAPACITY_FAILED:{type(exc).__name__}",
+                                        "price_source": "kis"})
+                        return
+                else:
+                    qty = smoke_qty if smoke else _entry_quantity(price, per_symbol_notional)
+                if qty <= 0:
+                    skipped.append({
+                        "symbol": symbol,
+                        "reason_code": ("KIS_ORDERABLE_QUANTITY_ZERO"
+                                        if _broker_is_kis_paper(broker)
+                                        else "PRICE_EXCEEDS_ENTRY_NOTIONAL_LIMIT"),
+                        "price_source": "kis",
+                        "price": price,
+                        "entry_notional_limit": per_symbol_notional,
+                        "kis_orderable_quantity": int(capacity.get("no_credit_buy_quantity", 0))
+                            if _broker_is_kis_paper(broker) else None,
+                        "kis_calculation_price": int(capacity.get("calculation_price_krw", 0))
+                            if _broker_is_kis_paper(broker) else None,
+                        "kis_orderable_cash": int(capacity.get("orderable_cash_krw", 0))
+                            if _broker_is_kis_paper(broker) else None,
+                        "kis_no_credit_buy_amount": int(capacity.get("no_credit_buy_amount_krw", 0))
+                            if _broker_is_kis_paper(broker) else None,
+                    })
+                    return
+            else:
+                # ★SELL 수량 = KIS 보유 기준(예산 아님). min(보유, 주문가능) — 미결제분
+                #   대비. 예산÷가격으로 보내 보유의 3~4배를 주문하던 [40240000] 버그 수정
+                #   (2026-06-09). 수동 매도(hldg_qty 소스)와 동일 소스로 통일.
+                _info = held_map.get(symbol) or {}
+                _hldg = int(_info.get("hldg", 0) or 0)
+                _ordp = int(_info.get("ord_psbl", _hldg) or 0)
+                # smoke 도 보유·주문가능 수량을 넘지 않게 클램프 (초과 매도 KIS 거부 방지).
+                qty = min(smoke_qty, _hldg, _ordp) if smoke else min(_hldg, _ordp)
+            notional = price * qty
+
+            # ── bridge 사전 가드 (RiskManager 전, BUY 신규 진입에만) ──────────
+            if final == CouncilAction.BUY and daily_buy_limit > 0 and (daily_buy_used + notional) > daily_buy_limit:
+                skipped.append({"symbol": symbol, "reason_code": "DAILY_BUY_LIMIT_REACHED"})
+                return
+
+            if final == CouncilAction.SELL and symbol not in held_symbols:
+                skipped.append({"symbol": symbol,
+                                "reason_code": "SELL_NO_HELD_POSITION",
+                                "price_source": "kis"})
+                return
+            # ★필터 B(2026-07-02): 수동 보유(원장 밖) SELL 완전 차단 — 봇은 자기가
+        # Unknown ownership is fail-closed: stop/take-profit auto SELL is blocked.
+            #   전부 봇소유 간주 → 통과(손절 유지 우선, 수동 보호 포기).
+            if final == CouncilAction.SELL and symbol in held_symbols:
+                _is_bot_own_b = _bot_owned is not None and symbol in _bot_owned
+                if not _is_bot_own_b:
+                    _log.info("[ownership] %s SELL 차단 — 원장 밖 수동 보유", symbol)
+                    skipped.append({"symbol": symbol,
+                                    "reason_code": "SELL_NOT_BOT_OWNED",
+                                    "price_source": "kis"})
+                    return
+            # ★주문가능수량 0(미결제 등) → 헛주문 방지로 skip. (보유는 있으나 오늘
+            #   팔 수 있는 수량이 0이면 broker 로 보내지 않는다.)
+            if final == CouncilAction.SELL and qty < 1:
+                skipped.append({"symbol": symbol,
+                                "reason_code": "SELL_NOT_ORDERABLE",
+                                "price_source": "kis"})
+                return
+
+            decision = replace(
+                council.to_kis_paper_decision(quantity=int(qty), price=price),
+                price_source="kis", price_is_stale=bool(quote.is_stale),
+            )
+
+            from app.agents.decision_episode import new_episode_id
+            episode_id = new_episode_id()
+            orders_attempted += 1
+            result = await execute_kis_paper_auto_order(
+                db, decision=decision, settings=settings, broker=broker, risk=risk,
+                broker_is_kis_paper=_broker_is_kis_paper(broker),
+                credentials_present=creds, route_order_fn=route_order_fn, now=now,
+                chain_id=episode_id,
+            )
+            try:
+                db.commit()
+            except Exception:  # noqa: BLE001
+                db.rollback()
+            _record_episode_best_effort(
+                db, episode_id=episode_id, decision=decision, council=council,
+                result=result, market_input=mi, now=now,
+            )
+            rdict = result.to_dict()
+            rdict["symbol"] = symbol
+            rdict["price_source"] = "kis"
+            rdict["decision_episode_id"] = episode_id
+            out_orders.append(rdict)
+            if result.submitted:
+                orders_submitted += 1
+                if final == CouncilAction.BUY:
+                    held_symbols.add(symbol)
+                    daily_buy_used += notional
+                if _observe:
+                    entry_shadow.record_buy(db, now=now, arm=entry_shadow.ARM_OBSERVE,
+                                            symbol=symbol, price=price,
+                                            reason="observe_then_enter")
+
+        # ── 관찰 후 진입(OBSERVE_THEN_ENTER) — 신규 BUY 후보 앞단 필터(매수를 줄이는 방향만) ──
+        _buy_candidates: list[tuple] = []
+        _legacy_candidates: list[tuple] = []
+        _session_open = None
+        _minutes_since_open = None
+        if _observe:
+            from app.kis_paper import entry_market_cache, entry_runtime, entry_shadow
+            _times = entry_runtime.schedule_times(settings, now)
+            if _times is not None:
+                _session_open = _times[0]
+                _k = to_kst(now)
+                _minutes_since_open = (
+                    datetime.combine(_k.date(), _session_open, tzinfo=_k.tzinfo) - _k
+                ).total_seconds() / -60.0
+            if presweep_enabled:
+                entry_runtime.maybe_start_presweep(
+                    cfg=entry_cfg, settings=settings, now=now, symbols=list(_pool), client=client)
+            from app.core.runtime_config import (
+                effective_stop_loss_pct as _sl_pct,
+                effective_take_profit_pct as _tp_pct,
+            )
+
+            def _shadow_exits(symbol: str, price: float, *, legacy_sell: bool,
+                              observe_sell: bool) -> None:
+                for arm, c_sell in ((entry_shadow.ARM_LEGACY, legacy_sell),
+                                    (entry_shadow.ARM_OBSERVE, observe_sell)):
+                    held_px = entry_shadow.shadow_held(db, now, arm).get(symbol)
+                    if held_px is None:
+                        continue
+                    why = entry_shadow.shadow_exit_reason(
+                        entry=held_px, price=price, council_sell=c_sell,
+                        stop_loss_pct=float(_sl_pct()), take_profit_pct=float(_tp_pct()))
+                    if why:
+                        entry_shadow.record_sell(db, now=now, arm=arm, symbol=symbol,
+                                                 price=price, reason=why)
+
         for symbol in symbols:
             diagnostics["quotes_requested"] += 1
             mi, quote = await market_input_fn(
@@ -848,6 +1054,8 @@ async def kis_paper_realtime_scan_tick(
             diagnostics["scanned_symbols"].append(symbol)
             if quote.ok:
                 diagnostics["quotes_ok"] += 1
+                if _observe:
+                    entry_market_cache.record_quote(quote, now=now)
                 if bool(getattr(quote, "is_stale", False)):
                     diagnostics["quotes_stale"] += 1
             else:
@@ -916,13 +1124,37 @@ async def kis_paper_realtime_scan_tick(
                         stop_loss_pct=_slp,
                         take_profit_pct=_tpp,
                     )
+            _mi_council = mi
+            if _observe and entry_cfg.entry_gap_mode != "off" and _session_open is not None:
+                # 관찰 후 진입: GAP voter 에 개장 후 경과 분 전달 → 관찰 시간 중 갭상승 BUY 는 HOLD.
+                _mi_council = replace(
+                    mi, minutes_since_open=_minutes_since_open,
+                    gap_observe_minutes=float(entry_cfg.entry_gap_observe_min))
             council = run_agent_council(
-                mi, risk_profile=effective_active_profile(),  # S1: 런타임 활성 성향
+                _mi_council, risk_profile=effective_active_profile(),  # S1: 런타임 활성 성향
                 held_position=(symbol in held_symbols),
                 position=_position,
                 min_confidence_floor=float(getattr(settings, "kis_paper_auto_min_confidence", 0.6)),
             )
             final = council.final_action
+            _legacy_final = final
+            if _observe:
+                entry_market_cache.record_council_action(
+                    symbol, str(getattr(final, "value", final)).upper(), now=now)
+                if any(getattr(v, "reason_code", "") == "GAP_OBSERVING"
+                       for v in getattr(council, "votes", ())):
+                    # 그림자 비교용 — legacy 규칙(시각 무관 GAP)이었다면의 결정. 주문 0건.
+                    _legacy_final = run_agent_council(
+                        mi, risk_profile=effective_active_profile(),
+                        held_position=(symbol in held_symbols), position=_position,
+                        min_confidence_floor=float(getattr(settings, "kis_paper_auto_min_confidence", 0.6)),
+                    ).final_action
+                if _legacy_final == CouncilAction.BUY and not _exit_only:
+                    _legacy_candidates.append((symbol, int(quote.price or 0)))
+                if quote.ok and float(quote.price or 0) > 0:
+                    _shadow_exits(symbol, float(quote.price),
+                                  legacy_sell=(_legacy_final == CouncilAction.SELL),
+                                  observe_sell=(final == CouncilAction.SELL))
             diagnostics["council_evaluated"] += 1
             _final_name = str(getattr(final, "value", final)).upper()
             diagnostics["council_actions"][_final_name] = (
@@ -951,162 +1183,23 @@ async def kis_paper_realtime_scan_tick(
                                 "price_source": "kis"})
                 continue
             candidates_found += 1
-
-            price = int(quote.price or 0)
-            if final == CouncilAction.BUY:
-                # A single share above the approved per-symbol budget cannot
-                # be bought regardless of the account's aggregate cash. Avoid
-                # an unnecessary KIS capacity request and report the local
-                # budget constraint explicitly instead of calling it a KIS
-                # zero-quantity response.
-                if per_symbol_notional > 0 and price > per_symbol_notional:
-                    skipped.append({
-                        "symbol": symbol,
-                        "reason_code": "PRICE_EXCEEDS_ENTRY_NOTIONAL_LIMIT",
-                        "price_source": "kis",
-                        "price": price,
-                        "entry_notional_limit": per_symbol_notional,
-                        "minimum_shares": 1,
-                    })
-                    continue
-                # Resolve state gates before issuing a capacity inquiry.
-                if not positions_verified:
-                    skipped.append({"symbol": symbol, "reason_code": "KIS_POSITIONS_UNVERIFIED",
-                                    "price_source": "kis"})
-                    continue
-                if _buy_block_code is not None:
-                    skipped.append({"symbol": symbol, "reason_code": _buy_block_code,
-                                    "price_source": "kis"})
-                    continue
-                if symbol in held_symbols:
-                    skipped.append({"symbol": symbol, "reason_code": "DUPLICATE_POSITION_BLOCKED"})
-                    continue
-                if (len(held_symbols) + orders_submitted) >= max_concurrent:
-                    skipped.append({"symbol": symbol, "reason_code": "MAX_CONCURRENT_POSITIONS_REACHED"})
-                    continue
-                if orders_submitted >= max_new_per_tick:
-                    skipped.append({"symbol": symbol, "reason_code": "MAX_NEW_POSITIONS_PER_TICK_REACHED"})
-                    continue
-                # BUY 무변경 — 예산 ÷ 가격(신규 진입 사이징).
-                if _broker_is_kis_paper(broker):
-                    capacity_reader = getattr(broker, "get_orderable_buy_capacity", None)
-                    if not callable(capacity_reader):
-                        skipped.append({"symbol": symbol,
-                                        "reason_code": "KIS_ORDERABLE_CAPACITY_UNAVAILABLE",
-                                        "price_source": "kis"})
-                        continue
-                    try:
-                        capacity = await capacity_reader(symbol=symbol, price=price)
-                        from app.kis_paper.order_limits import safe_market_buy_quantity
-                        qty = safe_market_buy_quantity(
-                            target_budget_krw=per_symbol_notional,
-                            quote_price_krw=price,
-                            calculation_price_krw=int(capacity["calculation_price_krw"]),
-                            no_credit_buy_quantity=int(capacity["no_credit_buy_quantity"]),
-                            no_credit_buy_amount_krw=int(capacity["no_credit_buy_amount_krw"]),
-                            orderable_cash_krw=int(capacity["orderable_cash_krw"]),
-                            cost_reserve_bps=paper_limits.cost_reserve_bps,
-                        )
-                        if smoke:
-                            qty = min(qty, max(0, int(smoke_qty)))
-                    except Exception as exc:  # fail closed on missing/invalid KIS capacity
-                        skipped.append({"symbol": symbol,
-                                        "reason_code": f"KIS_ORDERABLE_CAPACITY_FAILED:{type(exc).__name__}",
-                                        "price_source": "kis"})
-                        continue
-                else:
-                    qty = smoke_qty if smoke else _entry_quantity(price, per_symbol_notional)
-                if qty <= 0:
-                    skipped.append({
-                        "symbol": symbol,
-                        "reason_code": ("KIS_ORDERABLE_QUANTITY_ZERO"
-                                        if _broker_is_kis_paper(broker)
-                                        else "PRICE_EXCEEDS_ENTRY_NOTIONAL_LIMIT"),
-                        "price_source": "kis",
-                        "price": price,
-                        "entry_notional_limit": per_symbol_notional,
-                        "kis_orderable_quantity": int(capacity.get("no_credit_buy_quantity", 0))
-                            if _broker_is_kis_paper(broker) else None,
-                        "kis_calculation_price": int(capacity.get("calculation_price_krw", 0))
-                            if _broker_is_kis_paper(broker) else None,
-                        "kis_orderable_cash": int(capacity.get("orderable_cash_krw", 0))
-                            if _broker_is_kis_paper(broker) else None,
-                        "kis_no_credit_buy_amount": int(capacity.get("no_credit_buy_amount_krw", 0))
-                            if _broker_is_kis_paper(broker) else None,
-                    })
-                    continue
-            else:
-                # ★SELL 수량 = KIS 보유 기준(예산 아님). min(보유, 주문가능) — 미결제분
-                #   대비. 예산÷가격으로 보내 보유의 3~4배를 주문하던 [40240000] 버그 수정
-                #   (2026-06-09). 수동 매도(hldg_qty 소스)와 동일 소스로 통일.
-                _info = held_map.get(symbol) or {}
-                _hldg = int(_info.get("hldg", 0) or 0)
-                _ordp = int(_info.get("ord_psbl", _hldg) or 0)
-                # smoke 도 보유·주문가능 수량을 넘지 않게 클램프 (초과 매도 KIS 거부 방지).
-                qty = min(smoke_qty, _hldg, _ordp) if smoke else min(_hldg, _ordp)
-            notional = price * qty
-
-            # ── bridge 사전 가드 (RiskManager 전, BUY 신규 진입에만) ──────────
-            if final == CouncilAction.BUY and daily_buy_limit > 0 and (daily_buy_used + notional) > daily_buy_limit:
-                skipped.append({"symbol": symbol, "reason_code": "DAILY_BUY_LIMIT_REACHED"})
+            if _observe and final == CouncilAction.BUY:
+                # 관찰 후 진입: 신규 BUY 후보는 루프 뒤에서 진입 필터 → 점수순으로 처리.
+                _buy_candidates.append((symbol, final, council, quote, mi))
                 continue
+            await _process_order(symbol, final, council, quote, mi)
 
-            if final == CouncilAction.SELL and symbol not in held_symbols:
-                skipped.append({"symbol": symbol,
-                                "reason_code": "SELL_NO_HELD_POSITION",
-                                "price_source": "kis"})
-                continue
-            # ★필터 B(2026-07-02): 수동 보유(원장 밖) SELL 완전 차단 — 봇은 자기가
-        # Unknown ownership is fail-closed: stop/take-profit auto SELL is blocked.
-            #   전부 봇소유 간주 → 통과(손절 유지 우선, 수동 보호 포기).
-            if final == CouncilAction.SELL and symbol in held_symbols:
-                _is_bot_own_b = _bot_owned is not None and symbol in _bot_owned
-                if not _is_bot_own_b:
-                    _log.info("[ownership] %s SELL 차단 — 원장 밖 수동 보유", symbol)
-                    skipped.append({"symbol": symbol,
-                                    "reason_code": "SELL_NOT_BOT_OWNED",
-                                    "price_source": "kis"})
-                    continue
-            # ★주문가능수량 0(미결제 등) → 헛주문 방지로 skip. (보유는 있으나 오늘
-            #   팔 수 있는 수량이 0이면 broker 로 보내지 않는다.)
-            if final == CouncilAction.SELL and qty < 1:
-                skipped.append({"symbol": symbol,
-                                "reason_code": "SELL_NOT_ORDERABLE",
-                                "price_source": "kis"})
-                continue
 
-            decision = replace(
-                council.to_kis_paper_decision(quantity=int(qty), price=price),
-                price_source="kis", price_is_stale=bool(quote.is_stale),
+        if _observe:
+            await _observe_then_enter_buys(
+                buy_candidates=_buy_candidates, legacy_candidates=_legacy_candidates,
+                process_order=_process_order, skipped=skipped, diagnostics=diagnostics,
+                settings=settings, entry_cfg=entry_cfg, now=now, universe=list(_pool),
+                client=client, db=db, held_symbols=held_symbols,
+                positions_verified=positions_verified, buy_block_code=_buy_block_code,
+                per_symbol_notional=per_symbol_notional, paper_limits=paper_limits,
+                max_concurrent=max_concurrent,
             )
-
-            from app.agents.decision_episode import new_episode_id
-            episode_id = new_episode_id()
-            orders_attempted += 1
-            result = await execute_kis_paper_auto_order(
-                db, decision=decision, settings=settings, broker=broker, risk=risk,
-                broker_is_kis_paper=_broker_is_kis_paper(broker),
-                credentials_present=creds, route_order_fn=route_order_fn, now=now,
-                chain_id=episode_id,
-            )
-            try:
-                db.commit()
-            except Exception:  # noqa: BLE001
-                db.rollback()
-            _record_episode_best_effort(
-                db, episode_id=episode_id, decision=decision, council=council,
-                result=result, market_input=mi, now=now,
-            )
-            rdict = result.to_dict()
-            rdict["symbol"] = symbol
-            rdict["price_source"] = "kis"
-            rdict["decision_episode_id"] = episode_id
-            out_orders.append(rdict)
-            if result.submitted:
-                orders_submitted += 1
-                if final == CouncilAction.BUY:
-                    held_symbols.add(symbol)
-                    daily_buy_used += notional
 
         summary = _scan_summary(
             mode=mode, symbols_scanned=symbols_scanned,
@@ -1141,6 +1234,97 @@ async def kis_paper_realtime_scan_tick(
             db.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+async def _observe_then_enter_buys(
+    *, buy_candidates, legacy_candidates, process_order, skipped, diagnostics,
+    settings, entry_cfg, now, universe, client, db, held_symbols, positions_verified,
+    buy_block_code, per_symbol_notional, paper_limits, max_concurrent,
+) -> None:
+    """관찰 후 진입 — Council BUY 후보에 G0~G6 적용 → 통과 후보를 rank_score 순으로
+    기존 처리(_process_order: 사전가드 → executor → route_order)에 넘긴다.
+
+    매수를 *줄이는* 방향만: 탈락 후보는 skipped(reason_code) 로만 남고, 통과 후보도
+    기존 가드(동시보유·틱당·일일 한도·KIS 주문가능)를 그대로 다시 거친다.
+    매도·손절·EOD 는 이 함수를 거치지 않는다.
+    """
+    from app.kis_paper import entry_runtime, entry_shadow
+    from app.kis_paper.entry_filters import (
+        ENTRY_OBSERVING,
+        ENTRY_VALUE_STALE,
+        evaluate_entry,
+        order_passed,
+    )
+
+    ctx = entry_runtime.build_entry_context(
+        settings=settings, cfg=entry_cfg, now=now, universe=universe)
+    info: dict[str, Any] = {
+        "entry_mode": entry_cfg.entry_mode,
+        "entry_open": ctx.entry_open.strftime("%H:%M") if ctx is not None else None,
+        "flow_status": ctx.flow_status if ctx is not None else "UNKNOWN",
+        "evaluated": 0, "passed": 0, "notes": {}, "verdicts": [],
+    }
+    verdicts = []
+    items: dict[str, tuple] = {}
+    for symbol, final, council, quote, mi in buy_candidates:
+        items[symbol] = (symbol, final, council, quote, mi)
+        if ctx is None:
+            skipped.append({"symbol": symbol, "reason_code": ENTRY_OBSERVING,
+                            "price_source": "kis", "entry_gate": "G0"})
+            continue
+        inst = None
+        if entry_cfg.entry_flow_mode != "off" and client is not None:
+            inst = await entry_runtime.fetch_institution_estimate(
+                symbol, client=client, now=now, session_open=ctx.session_open)
+        tv = getattr(quote, "trading_value", None)
+        if (client is not None and entry_cfg.entry_value_mode != "off"
+                and (tv is None or tv < entry_cfg.entry_min_trading_value_krw)):
+            await entry_runtime.ensure_avg_value_20d(symbol, client=client, now=now)
+        cand = entry_runtime.build_candidate(symbol, now=now, quote=quote, institution_qty=inst)
+        if cand is None:
+            skipped.append({"symbol": symbol, "reason_code": ENTRY_VALUE_STALE,
+                            "price_source": "kis", "entry_gate": "G1"})
+            continue
+        v = evaluate_entry(cand, ctx, entry_cfg)
+        verdicts.append(v)
+        info["evaluated"] += 1
+        for note in v.notes:
+            info["notes"][note] = info["notes"].get(note, 0) + 1
+        info["verdicts"].append({"symbol": symbol, "passed": v.passed,
+                                 "reason_code": v.reason_code,
+                                 "rank_score": round(v.rank_score, 4),
+                                 "gate": v.detail.get("gate")})
+        if not v.passed:
+            skipped.append({"symbol": symbol, "reason_code": v.reason_code,
+                            "price_source": "kis", "entry_gate": v.detail.get("gate"),
+                            "rank_score": round(v.rank_score, 4)})
+    ordered = order_passed(verdicts)
+    info["passed"] = len(ordered)
+    info["buy_order"] = [v.symbol for v in ordered]
+    for v in ordered:
+        await process_order(*items[v.symbol])
+
+    # 그림자: legacy 규칙이었다면 이 틱에 샀을 종목(주문 0건, 가상 장부만).
+    shadow_tick = 0
+    for symbol, price in legacy_candidates:
+        if shadow_tick >= max(1, int(paper_limits.buys_per_tick)):
+            break
+        if not positions_verified or buy_block_code is not None:
+            break
+        if per_symbol_notional > 0 and price > per_symbol_notional:
+            continue
+        held = entry_shadow.shadow_held(db, now, entry_shadow.ARM_LEGACY)
+        if symbol in held:
+            continue
+        if len(held) >= max_concurrent:
+            break
+        if entry_shadow.shadow_buys_today(db, now, entry_shadow.ARM_LEGACY) >= paper_limits.daily_buy_count:
+            break
+        if entry_shadow.record_buy(db, now=now, arm=entry_shadow.ARM_LEGACY, symbol=symbol,
+                                   price=price, reason="shadow_legacy_buy"):
+            shadow_tick += 1
+            info.setdefault("shadow_legacy_buy", []).append({"symbol": symbol, "price": price})
+    diagnostics["entry"] = info
 
 
 def _persist_scan_audit(db: Any, *, now: datetime, summary: dict[str, Any]) -> None:
