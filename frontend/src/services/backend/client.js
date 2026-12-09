@@ -229,6 +229,22 @@ export const backendApi = {
       method: "PUT",
       body: JSON.stringify(body || {}),
     }),
+  // 관찰 후 진입(OBSERVE_THEN_ENTER) — 진입 조건 설정 / 진입 후보 / 탈락 집계 / 비교.
+  runtimeEntryConfigGet:  () => backendFetch("/api/runtime-config/entry"),
+  runtimeEntryConfigPut:  (body) =>
+    backendFetch("/api/runtime-config/entry", {
+      method: "PUT",
+      body: JSON.stringify(body || {}),
+    }),
+  autoPaperEntryCandidates: () => backendFetch("/api/auto-paper/entry-candidates"),
+  autoPaperEntryRejections: () => backendFetch("/api/auto-paper/entry-rejections"),
+  autoPaperEntryModeComparison: ({ start, end } = {}) => {
+    const q = new URLSearchParams();
+    if (start) q.set("start", start);
+    if (end) q.set("end", end);
+    const qs = q.toString();
+    return backendFetch(`/api/auto-paper/entry-mode-comparison${qs ? `?${qs}` : ""}`);
+  },
   runtimeProfilePut:      (profile) =>
     backendFetch("/api/runtime-config/profile", {
       method: "PUT",

@@ -35,6 +35,7 @@ import { AgentDashboard } from "./AgentDashboard";
 import { BriefingBoard } from "./BriefingBoard";
 import { PreflightPanel } from "./PreflightPanel";
 import { IntradaySessionPanel } from "./IntradaySessionPanel";
+import { EntryCandidatesCard } from "./EntryCandidatesCard";
 import { ThemeFilterCard } from "./ThemeFilterCard";
 import {
   ORDER_PATH_NOT_READY, orderBlockerMessage, formatKoreanDate,
@@ -377,6 +378,9 @@ export function ReferenceHome({
             </div>
           )}
         </div>
+
+        {/* 관찰 후 진입 — 오늘의 진입 후보 (관찰 중/진입 가능 + 게이트별 통과 + 탈락 상위3) */}
+        <EntryCandidatesCard />
 
         {/* ⑤ AI 운용 성향 — S2 실전환(봇 정지 시) + S5 기법 성적표. 히어로 바로 아래
             (자동매매끼리 묶기) */}
