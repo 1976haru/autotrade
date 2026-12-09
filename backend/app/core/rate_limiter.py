@@ -26,6 +26,12 @@ class SlidingWindowRateLimiter:
     now_fn: Callable[[], float] = time.monotonic
     sleep_fn: Callable[[float], Awaitable[None]] = field(default=asyncio.sleep, repr=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
+    # 대기시간 기록(관측 전용) — acquire() 가 슬롯을 얻기까지 기다린 시간. 동작(대기 규칙)에는 영향 없음.
+    _waits: deque[tuple[float, float]] = field(default_factory=deque, init=False, repr=False)
+    _total_acquires: int = field(default=0, init=False, repr=False)
+    _total_waited: int = field(default=0, init=False, repr=False)
+    _total_wait_seconds: float = field(default=0.0, init=False, repr=False)
+    _max_wait_seconds: float = field(default=0.0, init=False, repr=False)
 
     def allow(self) -> bool:
         now = self.now_fn()
@@ -37,7 +43,11 @@ class SlidingWindowRateLimiter:
         return True
 
     async def acquire(self) -> None:
-        """Block until under the limit, then record the call. Coroutine-safe."""
+        """Block until under the limit, then record the call. Coroutine-safe.
+
+        대기시간(락 대기 + 슬롯 대기)을 기록한다 — 관측 전용, 대기 규칙은 그대로.
+        """
+        started = self.now_fn()
         async with self._lock:
             while True:
                 now = self.now_fn()
@@ -45,9 +55,59 @@ class SlidingWindowRateLimiter:
                     self.calls.popleft()
                 if len(self.calls) < self.max_calls:
                     self.calls.append(now)
+                    self._record_wait(now, max(0.0, now - started))
                     return
                 wait = self.window_seconds - (now - self.calls[0])
                 await self.sleep_fn(max(wait, 0.01))
+
+    # ── 대기시간 기록 (관측 전용) ───────────────────────────────────────────
+    _STATS_HORIZON_SECONDS = 300.0
+    _WAITED_THRESHOLD_SECONDS = 0.01
+
+    def _record_wait(self, now: float, waited: float) -> None:
+        self._total_acquires += 1
+        self._total_wait_seconds += waited
+        if waited > self._WAITED_THRESHOLD_SECONDS:
+            self._total_waited += 1
+        if waited > self._max_wait_seconds:
+            self._max_wait_seconds = waited
+        self._waits.append((now, waited))
+        while self._waits and now - self._waits[0][0] > self._STATS_HORIZON_SECONDS:
+            self._waits.popleft()
+
+    def wait_stats(self) -> dict:
+        """누적 + 최근 1분/5분 대기시간 요약 (초). 읽기 전용."""
+        now = self.now_fn()
+
+        def _window(seconds: float) -> dict:
+            ws = sorted(w for t, w in self._waits if now - t <= seconds)
+            n = len(ws)
+            if n == 0:
+                return {"acquires": 0, "waited": 0, "avg_wait_seconds": 0.0,
+                        "p95_wait_seconds": 0.0, "max_wait_seconds": 0.0, "acquires_per_min": 0.0}
+            return {
+                "acquires": n,
+                "waited": sum(1 for w in ws if w > self._WAITED_THRESHOLD_SECONDS),
+                "avg_wait_seconds": round(sum(ws) / n, 3),
+                "p95_wait_seconds": round(ws[min(n - 1, int(n * 0.95))], 3),
+                "max_wait_seconds": round(ws[-1], 3),
+                "acquires_per_min": round(n * 60.0 / seconds, 2),
+            }
+
+        total = self._total_acquires
+        return {
+            "max_calls": self.max_calls,
+            "window_seconds": self.window_seconds,
+            "capacity_per_min": round(self.max_calls * 60.0 / self.window_seconds, 2) if self.window_seconds else None,
+            "last_1m": _window(60.0),
+            "last_5m": _window(self._STATS_HORIZON_SECONDS),
+            "lifetime": {
+                "acquires": total,
+                "waited": self._total_waited,
+                "avg_wait_seconds": round(self._total_wait_seconds / total, 3) if total else 0.0,
+                "max_wait_seconds": round(self._max_wait_seconds, 3),
+            },
+        }
 
 
 @lru_cache(maxsize=1)
