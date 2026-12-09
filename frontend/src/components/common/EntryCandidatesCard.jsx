@@ -36,10 +36,11 @@ export function EntryCandidatesCard({ api = backendApi, pollMs = ENTRY_POLL_MS, 
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
   const onDataRef = useRef(onData);
-  onDataRef.current = onData;
+  useEffect(() => { onDataRef.current = onData; }, [onData]);
 
   useEffect(() => {
     let alive = true;
+    if (typeof api?.autoPaperEntryCandidates !== "function") return undefined;
     const load = async () => {
       try {
         const res = await api.autoPaperEntryCandidates();
