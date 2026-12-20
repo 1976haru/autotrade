@@ -415,6 +415,26 @@ def get_build_info_endpoint() -> dict:
     return get_build_info()
 
 
+@router.get("/system/kis-rate-limiter")
+def get_kis_rate_limiter_stats() -> dict:
+    """공유 KIS rate limiter 대기시간 통계 (read-only).
+
+    한도(max_calls / window_seconds), 최근 1분·5분과 누적의 호출 수·평균/p95/최대 대기(초).
+    KIS 호출 0건, broker / OrderExecutor / route_order 호출 0건, DB write 0건.
+    """
+    from app.core.rate_limiter import get_kis_rate_limiter
+    from app.market.kis_ws import realtime_status
+    try:
+        from app.auto_paper.background_driver import get_background_tick_driver
+        _d = get_background_tick_driver()
+        wake = {"wake_count": getattr(_d, "wake_count", 0),
+                "last_wake_reason": getattr(_d, "last_wake_reason", None)}
+    except Exception:  # noqa: BLE001
+        wake = {}
+    return {**get_kis_rate_limiter().wait_stats(), "realtime_ws": realtime_status(),
+            "engine_wake": wake, "is_live_authorization": False}
+
+
 @router.get("/system/preflight")
 def get_preflight() -> dict:
     """#63 / 8-01 — EXE Preflight Smoke 결과 (read-only).

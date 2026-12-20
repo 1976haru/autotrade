@@ -893,9 +893,13 @@ class BackgroundTickDriver:
         아니면 sync tick_once (diagnostic / simulated trade).
         """
         assert self._stop_event is not None
+        from app.core.rate_limiter import KIS_CALL_SOURCE
+        KIS_CALL_SOURCE.set("engine")   # 관측 전용: 이 task 의 KIS 호출 = 엔진
         _log.info("[bg-tick] driver loop started")
         try:
             while not self._stop_event.is_set():
+                import time as _t
+                self._last_tick_mono = _t.monotonic()
                 # 개장 전(PRE_OPEN) 당일 1회 universe 캐시 warmup — 콜드 스파이크 평탄화.
                 #   게이트와 무관(주문 0). 실패해도 loop 무영향.
                 await self._maybe_premarket_warmup(self._now_provider())
@@ -915,13 +919,48 @@ class BackgroundTickDriver:
                                  type(exc).__name__, exc)
                 interval = max(1, int(getattr(
                     self._settings(), "ai_paper_tick_interval_seconds", 30) or 30))
-                try:
-                    await asyncio.wait_for(self._stop_event.wait(), timeout=interval)
-                except asyncio.TimeoutError:
-                    pass
+                await self._sleep_or_wake(interval)
         finally:
             await self._cancel_warmup()
             _log.info("[bg-tick] driver loop exited")
+
+    # ── Phase 1: 실시간 청산선 돌파 시 틱 앞당기기 ──────────────────────────
+    #   WebSocket 피드가 보유 종목의 손절/익절선 돌파를 보면 request_wake() 로 다음 틱을
+    #   즉시 실행시킨다. 틱 자체는 평소와 동일(현재가 재조회 → council → route_order) —
+    #   이 경로는 주문을 만들지 않고 *대기만 줄인다*. 최소 간격으로 틱 폭주를 막는다.
+    WAKE_MIN_SPACING_SECONDS = 5.0
+
+    def request_wake(self, reason: str = "") -> bool:
+        ev = getattr(self, "_wake_event", None)
+        if ev is None or self._stop_event is None:
+            return False
+        self.last_wake_reason = reason
+        ev.set()
+        return True
+
+    async def _sleep_or_wake(self, interval: float) -> None:
+        if getattr(self, "_wake_event", None) is None:
+            self._wake_event = asyncio.Event()
+        stop_w = asyncio.ensure_future(self._stop_event.wait())
+        wake_w = asyncio.ensure_future(self._wake_event.wait())
+        try:
+            await asyncio.wait({stop_w, wake_w}, timeout=interval,
+                               return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for t in (stop_w, wake_w):
+                t.cancel()
+        if self._wake_event.is_set():
+            self._wake_event.clear()
+            self.wake_count = getattr(self, "wake_count", 0) + 1
+            # 깨운 틱도 *직전 틱 시작* 으로부터 최소 간격은 지킨다(연속 돌파 시 틱 폭주 방지).
+            import time as _t
+            since = _t.monotonic() - getattr(self, "_last_tick_mono", 0.0)
+            remain = self.WAKE_MIN_SPACING_SECONDS - since
+            if remain > 0:
+                try:
+                    await asyncio.wait_for(self._stop_event.wait(), timeout=remain)
+                except asyncio.TimeoutError:
+                    pass
 
     def start(self) -> bool:
         """asyncio task 시작 — flag OFF 면 시작하지 않고 False 반환.
@@ -940,6 +979,7 @@ class BackgroundTickDriver:
         if self._task is not None and not self._task.done():
             return True   # 이미 실행 중.
         self._stop_event = asyncio.Event()
+        self._wake_event = asyncio.Event()
         self._task = asyncio.create_task(self.run_forever())
         _log.info("[bg-tick] driver task created")
         return True
@@ -1169,6 +1209,8 @@ class EodGuardian:
 
     async def _run(self) -> None:
         assert self._stop_event is not None
+        from app.core.rate_limiter import KIS_CALL_SOURCE
+        KIS_CALL_SOURCE.set("engine")   # 관측 전용: EOD guardian 도 엔진으로 집계
         _log.info("[eod-guardian] started (driver off → EOD managed independently)")
         try:
             while not self._stop_event.is_set():
