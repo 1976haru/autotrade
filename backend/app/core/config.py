@@ -284,6 +284,9 @@ class Settings(BaseSettings):
     # (계좌 *번호* 가 아니라 상품 구분 코드) 이므로 readiness 응답에 노출 가능.
     kis_product_code: str = "01"
     kis_is_paper: bool = True
+    # Phase 1(2026-12-20): KIS WebSocket 실시간 체결가 — 기본 OFF. 켜면 보유 종목이
+    #   손절/익절선을 넘을 때 엔진 틱을 즉시 깨운다(주문은 기존 경로만). LIVE 모드 거부.
+    kis_realtime_ws_enabled: bool = False
 
     # #42: Paper Trading 사용할 broker 종류. "MOCK" 또는 "KIS_PAPER".
     # default 빈 문자열 — `_default_paper_broker_kind`가 default_mode + kis_is_paper

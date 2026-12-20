@@ -423,7 +423,16 @@ def get_kis_rate_limiter_stats() -> dict:
     KIS 호출 0건, broker / OrderExecutor / route_order 호출 0건, DB write 0건.
     """
     from app.core.rate_limiter import get_kis_rate_limiter
-    return {**get_kis_rate_limiter().wait_stats(), "is_live_authorization": False}
+    from app.market.kis_ws import realtime_status
+    try:
+        from app.auto_paper.background_driver import get_background_tick_driver
+        _d = get_background_tick_driver()
+        wake = {"wake_count": getattr(_d, "wake_count", 0),
+                "last_wake_reason": getattr(_d, "last_wake_reason", None)}
+    except Exception:  # noqa: BLE001
+        wake = {}
+    return {**get_kis_rate_limiter().wait_stats(), "realtime_ws": realtime_status(),
+            "engine_wake": wake, "is_live_authorization": False}
 
 
 @router.get("/system/preflight")

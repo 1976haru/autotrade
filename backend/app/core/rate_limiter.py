@@ -1,9 +1,27 @@
 import asyncio
+import contextlib
+import contextvars
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
+
+# ── KIS 호출 출처 표시 (관측 전용, Phase 1) ───────────────────────────────────
+#   엔진(자동매매 틱) / ui(화면 HTTP 요청) / presweep(진입 전 사전조회) / other.
+#   limiter 대기 규칙에는 영향 없음 — 통계를 출처별로 나눠 보여줄 때만 쓴다.
+KIS_CALL_SOURCE: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "kis_call_source", default="other")
+
+
+@contextlib.contextmanager
+def kis_call_source(name: str):
+    """with kis_call_source("engine"): ... — 블록 안 KIS 호출을 해당 출처로 집계."""
+    token = KIS_CALL_SOURCE.set(str(name))
+    try:
+        yield
+    finally:
+        KIS_CALL_SOURCE.reset(token)
 
 
 @dataclass
@@ -27,7 +45,7 @@ class SlidingWindowRateLimiter:
     sleep_fn: Callable[[float], Awaitable[None]] = field(default=asyncio.sleep, repr=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
     # 대기시간 기록(관측 전용) — acquire() 가 슬롯을 얻기까지 기다린 시간. 동작(대기 규칙)에는 영향 없음.
-    _waits: deque[tuple[float, float]] = field(default_factory=deque, init=False, repr=False)
+    _waits: deque[tuple[float, float, str]] = field(default_factory=deque, init=False, repr=False)
     _total_acquires: int = field(default=0, init=False, repr=False)
     _total_waited: int = field(default=0, init=False, repr=False)
     _total_wait_seconds: float = field(default=0.0, init=False, repr=False)
@@ -71,7 +89,7 @@ class SlidingWindowRateLimiter:
             self._total_waited += 1
         if waited > self._max_wait_seconds:
             self._max_wait_seconds = waited
-        self._waits.append((now, waited))
+        self._waits.append((now, waited, KIS_CALL_SOURCE.get()))
         while self._waits and now - self._waits[0][0] > self._STATS_HORIZON_SECONDS:
             self._waits.popleft()
 
@@ -80,11 +98,17 @@ class SlidingWindowRateLimiter:
         now = self.now_fn()
 
         def _window(seconds: float) -> dict:
-            ws = sorted(w for t, w in self._waits if now - t <= seconds)
+            rows = [(w, src) for t, w, src in self._waits if now - t <= seconds]
+            ws = sorted(w for w, _ in rows)
             n = len(ws)
+            by_source: dict[str, float] = {}
+            for _, src in rows:
+                by_source[src] = by_source.get(src, 0) + 1
+            by_source_per_min = {k: round(v * 60.0 / seconds, 2) for k, v in sorted(by_source.items())}
             if n == 0:
                 return {"acquires": 0, "waited": 0, "avg_wait_seconds": 0.0,
-                        "p95_wait_seconds": 0.0, "max_wait_seconds": 0.0, "acquires_per_min": 0.0}
+                        "p95_wait_seconds": 0.0, "max_wait_seconds": 0.0, "acquires_per_min": 0.0,
+                        "by_source_per_min": {}}
             return {
                 "acquires": n,
                 "waited": sum(1 for w in ws if w > self._WAITED_THRESHOLD_SECONDS),
@@ -92,6 +116,7 @@ class SlidingWindowRateLimiter:
                 "p95_wait_seconds": round(ws[min(n - 1, int(n * 0.95))], 3),
                 "max_wait_seconds": round(ws[-1], 3),
                 "acquires_per_min": round(n * 60.0 / seconds, 2),
+                "by_source_per_min": by_source_per_min,
             }
 
         total = self._total_acquires

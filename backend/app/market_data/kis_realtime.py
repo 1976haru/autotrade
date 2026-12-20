@@ -416,8 +416,51 @@ _today_min_cache: dict[tuple[str, str], tuple[float, list[dict]]] = {}
 _today_min_inflight: dict[tuple[str, str], asyncio.Task] = {}
 
 
+# ── 증분 갱신 (2026-12-20, Phase 1) ─────────────────────────────────────────
+#   실측(12-14~12-18 장중 로그): 분봉 호출이 전체 KIS 호출의 55~65%(분당 14~21건),
+#   EGW00201(초당 한도 초과) 하루 ~250건. 원인 = TTL 만료마다 *하루 전체* 분봉을
+#   최대 5콜로 다시 받음. 이제 캐시가 있으면 *최신 창 1콜*만 받아 병합한다.
+#   1콜은 기준시각부터 과거로 최대 수십~120개 분봉을 돌려주므로, 캐시 최신봉이 그
+#   창 안에 있으면 빈틈 없이 이어진다. 창의 가장 오래된 봉이 캐시 최신봉보다
+#   늦으면(=빈틈) 하루 전체 재조회로 되돌아간다(정합성 우선).
+#   ★청산/손절은 여전히 inquire-price 현재가만 사용 — 본 캐시와 무관.
+def _now_kst_hhmmss() -> str:
+    return to_kst(datetime.now(timezone.utc)).strftime("%H%M%S")
+
+
+def _incremental_hour(now_hhmmss: str) -> str:
+    """증분 조회 기준시각 — 정규장 범위(09:00~15:30)로 자른다."""
+    return min(max(now_hhmmss, "090000"), "153000")
+
+
+async def _refresh_today_minutes(
+    client: Any, symbol: str, date: str, cached: list[dict],
+) -> list[dict]:
+    """캐시된 오늘 분봉에 최신 창 1콜을 병합. 빈틈이면 하루 전체 재조회."""
+    if not cached:
+        return await _fetch_full_day_minutes(client, symbol, date)
+    if date != to_kst(datetime.now(timezone.utc)).strftime("%Y%m%d"):
+        return cached                                  # 과거 일자 분봉은 불변 → 재조회 불필요
+    raw = await _paced_inquire(client, symbol, date=date,
+                               hour=_incremental_hour(_now_kst_hhmmss()))
+    fresh = [b for b in _parse_intraday_ohlcv(raw if isinstance(raw, dict) else {})
+             if not b["d"] or b["d"] == date]
+    if not fresh:
+        return cached                                  # 새 데이터 없음 → 기존 유지
+    last_cached = max(b["t"] for b in cached)
+    if min(b["t"] for b in fresh) > last_cached:
+        return await _fetch_full_day_minutes(client, symbol, date)   # 빈틈 → 전체
+    merged = {b["t"]: b for b in cached}
+    for b in fresh:                                    # 같은 분(부분봉)은 최신값으로 덮어씀
+        merged[b["t"]] = b
+    return sorted(merged.values(), key=lambda b: b["t"])
+
+
 async def _fetch_full_day_minutes_cached(client: Any, symbol: str, date: str) -> list[dict]:
-    """TTL cache same-day bars and merge concurrent requests for one symbol/date."""
+    """TTL cache same-day bars and merge concurrent requests for one symbol/date.
+
+    TTL 만료 시 캐시가 있으면 증분 1콜(_refresh_today_minutes), 없으면 전체 조회.
+    """
     ck = (symbol, date)
     mono = _time.perf_counter()
     hit = _today_min_cache.get(ck)
@@ -425,8 +468,13 @@ async def _fetch_full_day_minutes_cached(client: Any, symbol: str, date: str) ->
         return hit[1]
     task = _today_min_inflight.get(ck)
     if task is None:
+        prev = hit[1] if hit is not None else []
+
         async def _load() -> list[dict]:
-            bars = await _fetch_full_day_minutes(client, symbol, date)
+            if prev:
+                bars = await _refresh_today_minutes(client, symbol, date, prev)
+            else:
+                bars = await _fetch_full_day_minutes(client, symbol, date)
             if bars:
                 _today_min_cache[ck] = (_time.perf_counter(), bars)
             return bars

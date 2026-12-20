@@ -278,6 +278,24 @@ async def lifespan(_app: FastAPI):
             "[startup] background tick driver failed (error_type=%s)", type(exc).__name__,
         )
 
+    # Phase 1(2026-12-20): KIS WebSocket 실시간 체결가 — 기본 OFF(KIS_REALTIME_WS_ENABLED).
+    #   보유 종목 손절/익절선 돌파 시 엔진 틱만 앞당긴다. 주문 생성 0, LIVE 모드 거부.
+    realtime_feed = None
+    try:
+        from app.market.kis_ws import build_feed_from_settings
+
+        def _wake(symbol: str, kind: str, price: float) -> None:
+            if bg_driver is not None:
+                bg_driver.request_wake(f"{kind}:{symbol}")
+
+        realtime_feed = build_feed_from_settings(cfg, _wake)
+        if realtime_feed is not None:
+            realtime_feed.start()
+            _startup_logger.info("[startup] KIS realtime feed started (H0STCNT0, read-only)")
+    except Exception as exc:  # noqa: BLE001
+        _startup_logger.warning("[startup] KIS realtime feed failed (error_type=%s)",
+                                type(exc).__name__)
+
     # P0-SAFETY-FIX-V1: EOD guardian — driver 가 꺼져 있어도(EXE 기본·재실행) 프로그램 보유의
     #   장마감 청산 관리를 계속한다. 신규 BUY/스캔 0, 승인(KIS 모의 자동매매 ON) 시에만 시작.
     eod_guardian = None
@@ -347,6 +365,11 @@ async def lifespan(_app: FastAPI):
             )
         except Exception:  # noqa: BLE001
             pass
+        if realtime_feed is not None:
+            try:
+                await realtime_feed.stop()
+            except Exception:  # noqa: BLE001 — shutdown 정리는 best-effort.
+                pass
         if eod_guardian is not None:
             try:
                 await eod_guardian.stop()
@@ -411,6 +434,17 @@ app.add_middleware(
 # 체크리스트 #70: 모든 요청을 ApiMetricsRegistry에 ring-buffer 기록.
 # 핸들러 응답을 변형하지 않으며 실패는 fail-open (모니터링이 운영을 막지 않음).
 app.add_middleware(ApiMetricsMiddleware)
+
+
+@app.middleware("http")
+async def _tag_kis_calls_from_http(request, call_next):
+    """관측 전용(Phase 1): 화면/HTTP 요청 처리 중 나간 KIS 호출을 'ui' 로 집계.
+
+    응답·동작은 바꾸지 않는다. 엔진(background driver)·사전조회는 각 task 에서 따로 표시.
+    """
+    from app.core.rate_limiter import kis_call_source
+    with kis_call_source("ui"):
+        return await call_next(request)
 
 app.include_router(status_router, prefix="/api")
 app.include_router(risk_router, prefix="/api")

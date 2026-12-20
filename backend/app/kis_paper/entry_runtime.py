@@ -190,7 +190,10 @@ async def run_presweep(
     concurrency: int = 2, include_daily: bool = True,
 ) -> dict[str, Any]:
     """유니버스 전체 현재가(+일봉 평균) 1회 조회. 실패 종목은 건너뛰고 나머지로 순위."""
+    from app.core.rate_limiter import KIS_CALL_SOURCE
     from app.market_data.kis_realtime import fetch_realtime_quote
+
+    KIS_CALL_SOURCE.set("presweep")   # 관측 전용: 이 task 의 KIS 호출 = 사전조회
 
     start = now_fn()
     st = cache.presweep_state(start)

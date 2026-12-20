@@ -835,6 +835,7 @@ async def kis_paper_realtime_scan_tick(
         # T1(2026-06-12): 회전 스캔이 이번 틱 윈도우에 빠뜨린 *보유* 종목도 항상 스캔
         #   목록에 union — 익절/손절 청산이 회전 때문에 지연되지 않게(청산 보장).
         symbols = list(symbols) + [h for h in held_symbols if h not in symbols]
+        _publish_realtime_exit_levels(held_map, _bot_owned)
 
         if client is None and not _fn_injected:
             # KIS read-only client 가 없으면 실시세 조회 불가 — mock 대체 금지.
@@ -1301,6 +1302,11 @@ async def _observe_then_enter_buys(
     ordered = order_passed(verdicts)
     info["passed"] = len(ordered)
     info["buy_order"] = [v.symbol for v in ordered]
+    try:   # Phase 1: 실시간 피드 구독 후보(관측 전용, 실패 무해)
+        from app.market.kis_ws import get_realtime_targets
+        get_realtime_targets().publish(candidates=info["buy_order"])
+    except Exception:  # noqa: BLE001
+        pass
     for v in ordered:
         await process_order(*items[v.symbol])
 
@@ -1420,3 +1426,29 @@ __all__ = [
     "kis_paper_realtime_scan_tick",
     "build_decision_from_pipeline",
 ]
+
+
+def _publish_realtime_exit_levels(held_map: dict, bot_owned) -> None:
+    """Phase 1: 실시간 피드에 '봇 소유 보유 종목'의 손절/익절 절대가를 게시(관측·깨우기 전용).
+
+    계산식은 틱 안 PositionContext 와 동일(평단 × (1 ∓ pct/100)). 수동 보유·소유 미상은
+    게시하지 않는다(자동 청산 대상이 아니므로 깨울 이유 없음). 피드가 꺼져 있어도 무해.
+    실패는 삼킨다 — 매매 틱에 영향 0.
+    """
+    try:
+        from app.core.runtime_config import effective_stop_loss_pct, effective_take_profit_pct
+        from app.market.kis_ws import get_realtime_targets
+        slp = float(effective_stop_loss_pct())
+        tpp = float(effective_take_profit_pct())
+        levels: dict[str, tuple[float, float]] = {}
+        for sym, info in (held_map or {}).items():
+            if bot_owned is None or sym not in bot_owned:
+                continue
+            avg = float((info or {}).get("avg_price", 0) or 0)
+            if avg <= 0:
+                continue
+            levels[sym] = (round(avg * (1.0 - slp / 100.0), 4),
+                           round(avg * (1.0 + tpp / 100.0), 4))
+        get_realtime_targets().publish(exit_levels=levels)
+    except Exception:  # noqa: BLE001
+        pass

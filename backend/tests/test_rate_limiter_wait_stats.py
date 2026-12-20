@@ -113,3 +113,38 @@ def test_endpoint(client):
     body = r.json()
     assert {"max_calls", "window_seconds", "capacity_per_min", "last_1m", "last_5m", "lifetime"} <= body.keys()
     assert body["is_live_authorization"] is False
+
+
+def test_by_source_per_min_counts_each_tagged_call():
+    """Phase 1: 출처별(엔진/ui/presweep) 호출 수 — 대기 규칙은 그대로, 집계만."""
+    import asyncio
+
+    from app.core.rate_limiter import SlidingWindowRateLimiter, kis_call_source
+
+    clock = [100.0]
+
+    async def _sleep(dt):
+        clock[0] += dt
+
+    lim = SlidingWindowRateLimiter(max_calls=100, window_seconds=1.0,
+                                   now_fn=lambda: clock[0], sleep_fn=_sleep)
+
+    async def _go():
+        with kis_call_source("engine"):
+            for _ in range(3):
+                await lim.acquire()
+        with kis_call_source("ui"):
+            await lim.acquire()
+        await lim.acquire()                      # 표시 없음 → other
+
+    asyncio.run(_go())
+    by = lim.wait_stats()["last_1m"]["by_source_per_min"]
+    assert by == {"engine": 3.0, "other": 1.0, "ui": 1.0}
+
+
+def test_source_context_restored_after_block():
+    from app.core.rate_limiter import KIS_CALL_SOURCE, kis_call_source
+    assert KIS_CALL_SOURCE.get() == "other"
+    with kis_call_source("ui"):
+        assert KIS_CALL_SOURCE.get() == "ui"
+    assert KIS_CALL_SOURCE.get() == "other"
