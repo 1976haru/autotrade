@@ -236,6 +236,8 @@ export const backendApi = {
       method: "PUT",
       body: JSON.stringify(body || {}),
     }),
+  // ETF 추세(월 1회) 목표 비중 — 읽기 전용, 주문 없음.
+  lowfreqEtfTrend: (budgetKrw) => backendFetch(`/api/lowfreq/etf-trend?budget_krw=${budgetKrw}`),
   autoPaperEntryCandidates: () => backendFetch("/api/auto-paper/entry-candidates"),
   autoPaperEntryRejections: () => backendFetch("/api/auto-paper/entry-rejections"),
   autoPaperEntryModeComparison: ({ start, end } = {}) => {

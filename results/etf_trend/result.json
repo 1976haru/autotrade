@@ -1,0 +1,146 @@
+{
+  "data_end": "2026-12-21",
+  "periods": {
+    "IS": {
+      "BH": {
+        "cagr_pct": 5.6,
+        "mdd_pct": -10.6,
+        "calmar": 0.52,
+        "excess_t": 1.42,
+        "worst_month_pct": -5.5,
+        "turnover_per_year": 0.4
+      },
+      "A": {
+        "cagr_pct": 4.5,
+        "mdd_pct": -7.6,
+        "calmar": 0.6,
+        "excess_t": 1.39,
+        "worst_month_pct": -3.1,
+        "turnover_per_year": 1.8
+      },
+      "B": {
+        "cagr_pct": 6.9,
+        "mdd_pct": -19.5,
+        "calmar": 0.35,
+        "excess_t": 1.38,
+        "worst_month_pct": -7.8,
+        "turnover_per_year": 6.0
+      },
+      "C": {
+        "cagr_pct": 4.5,
+        "mdd_pct": -7.6,
+        "calmar": 0.59,
+        "excess_t": 1.39,
+        "worst_month_pct": -3.1,
+        "turnover_per_year": 1.8
+      },
+      "KODEX200": {
+        "cagr_pct": 2.6,
+        "mdd_pct": -22.0,
+        "calmar": 0.12,
+        "excess_t": 0.2,
+        "worst_month_pct": -12.1
+      },
+      "cash_cagr_pct": 1.9
+    },
+    "OOS": {
+      "BH": {
+        "cagr_pct": 13.1,
+        "mdd_pct": -21.0,
+        "calmar": 0.63,
+        "excess_t": 2.28,
+        "worst_month_pct": -9.3,
+        "turnover_per_year": 0.5
+      },
+      "A": {
+        "cagr_pct": 10.4,
+        "mdd_pct": -14.7,
+        "calmar": 0.71,
+        "excess_t": 2.26,
+        "worst_month_pct": -8.7,
+        "turnover_per_year": 1.8
+      },
+      "B": {
+        "cagr_pct": 16.7,
+        "mdd_pct": -29.1,
+        "calmar": 0.57,
+        "excess_t": 2.1,
+        "worst_month_pct": -16.8,
+        "turnover_per_year": 5.2
+      },
+      "C": {
+        "cagr_pct": 8.7,
+        "mdd_pct": -11.4,
+        "calmar": 0.76,
+        "excess_t": 2.32,
+        "worst_month_pct": -5.9,
+        "turnover_per_year": 1.9
+      },
+      "KODEX200": {
+        "cagr_pct": 17.7,
+        "mdd_pct": -50.5,
+        "calmar": 0.35,
+        "excess_t": 1.6,
+        "worst_month_pct": -21.3
+      },
+      "cash_cagr_pct": 2.0
+    }
+  },
+  "sensitivity_oos_A": {
+    "체결 5일 지연": {
+      "cagr_pct": 9.0,
+      "mdd_pct": -18.0,
+      "calmar": 0.5,
+      "excess_t": 1.85,
+      "worst_month_pct": -8.8
+    },
+    "비용 3배": {
+      "cagr_pct": 10.1,
+      "mdd_pct": -14.9,
+      "calmar": 0.68,
+      "excess_t": 2.17,
+      "worst_month_pct": -8.7
+    },
+    "KODEX 200 제외": {
+      "cagr_pct": 8.0,
+      "mdd_pct": -13.7,
+      "calmar": 0.58,
+      "excess_t": 2.12,
+      "worst_month_pct": -5.5
+    },
+    "TIGER 미국나스닥100 제외": {
+      "cagr_pct": 8.6,
+      "mdd_pct": -14.4,
+      "calmar": 0.6,
+      "excess_t": 1.84,
+      "worst_month_pct": -10.4
+    },
+    "TIGER 미국S&P500선물(H) 제외": {
+      "cagr_pct": 11.5,
+      "mdd_pct": -17.7,
+      "calmar": 0.65,
+      "excess_t": 2.36,
+      "worst_month_pct": -9.4
+    },
+    "KODEX 골드선물(H) 제외": {
+      "cagr_pct": 11.2,
+      "mdd_pct": -15.9,
+      "calmar": 0.7,
+      "excess_t": 2.19,
+      "worst_month_pct": -8.4
+    },
+    "국고채 10년 ETF 제외": {
+      "cagr_pct": 12.6,
+      "mdd_pct": -18.7,
+      "calmar": 0.67,
+      "excess_t": 2.29,
+      "worst_month_pct": -10.8
+    }
+  },
+  "selected_on_is": "A",
+  "adoption": {
+    "beats_cash": true,
+    "excess_t_over_1_65": true,
+    "calmar_not_worse_than_hold": true
+  }
+}

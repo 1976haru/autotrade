@@ -32,6 +32,7 @@ from enum import StrEnum
 from typing import Any, Optional
 
 from app.agents.agent_council import StrategyMarketInput
+from app.market_data import minute_bar_store
 from app.scheduler.market_clock import to_kst
 
 
@@ -503,6 +504,11 @@ async def _load_prior_days_bars(
         if collected >= need_days:
             break
         d = (asof - timedelta(days=back)).strftime("%Y%m%d")
+        stored = minute_bar_store.load(symbol, d, BAR_INTERVAL_MINUTES)
+        if stored is not None:                     # 끝난 날은 변하지 않는다 → 호출 0
+            out.extend(stored)
+            collected += 1
+            continue
         try:
             mins = await _fetch_full_day_minutes_cached(client, symbol, d)
         except Exception as exc:  # noqa: BLE001
@@ -511,7 +517,10 @@ async def _load_prior_days_bars(
             continue
         if not mins:
             continue
-        out.extend(_resample_bars(mins))
+        bars = _resample_bars(mins)
+        if minute_bar_store.is_complete_day(mins, d):
+            minute_bar_store.save(symbol, d, BAR_INTERVAL_MINUTES, bars)
+        out.extend(bars)
         collected += 1
     out.sort(key=lambda b: (b["d"], b["t"]))
     _prior_bars_cache[cache_key] = out
@@ -541,6 +550,26 @@ async def _prior_days_bars(client: Any, symbol: str, now: datetime) -> list[dict
 
 # 하위호환 alias.
 _prior_days_60m = _prior_days_bars
+
+# 저장된 봉과 오늘의 전일종가(KIS 기준가)가 이만큼 어긋나면 액면분할·권리락으로 보고
+# 저장본을 버린다. 종목당 하루 1회만(거래정지 종목이 매 틱 재조회되지 않게).
+_STORE_MISMATCH = 0.03
+_store_rechecked: set[tuple[str, str]] = set()
+
+
+async def _recheck_stored_bars(client: Any, symbol: str, now: datetime,
+                               prior: list[dict], prev_close: float | None) -> list[dict]:
+    if not minute_bar_store.enabled() or not prior or not prev_close or prev_close <= 0:
+        return prior
+    if abs(prior[-1]["c"] / prev_close - 1.0) <= _STORE_MISMATCH:
+        return prior
+    day = to_kst(now).strftime("%Y%m%d")
+    if (symbol, day) in _store_rechecked:
+        return prior
+    _store_rechecked.add((symbol, day))
+    minute_bar_store.drop(symbol)
+    _prior_bars_cache.pop((symbol, day, BAR_INTERVAL_MINUTES), None)
+    return await _prior_days_bars(client, symbol, now)
 
 
 async def warmup_bars_cache(
@@ -612,6 +641,7 @@ async def build_kis_market_input(
             today_min = await _fetch_full_day_minutes_cached(client, symbol, date)
             today_60m = _resample_bars(today_min)           # 부분봉 포함
             prior_60m = await _prior_days_bars(client, symbol, now)  # 캐시(하루 1회)
+            prior_60m = await _recheck_stored_bars(client, symbol, now, prior_60m, quote.prev_close)
         except Exception as exc:  # noqa: BLE001 — N분봉 실패 = skip(임의 매수 금지).
             _log.info("[kis-%dm] bars unavailable for %s: %s",
                       BAR_INTERVAL_MINUTES, symbol, _redact(f"{type(exc).__name__}"))

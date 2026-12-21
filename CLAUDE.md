@@ -194,6 +194,8 @@ docs/
 - **EXE/Desktop/Installer** — #53/7-01 sidecar 상태, #54/7-02 Universe 표시, #55/7-03 portfolio 소스, #56/7-04 로그 뷰어, #57/7-05 버전 표시, #63/8-01 preflight, #68/8-06 운영자 매뉴얼, #69/8-07 runbook, #86~#89 Tauri 패키징·KIS Paper one-click, INSTALL-UX-FIX-01, Desktop Release Workflow(수동 trigger·Windows only·LIVE flag true 0건). [`docs/desktop_packaging.md`](docs/desktop_packaging.md), [`docs/user_manual.md`](docs/user_manual.md), [`docs/runbook.md`](docs/runbook.md)
 - **KIS Paper 당일 청산형 단타 (INTRADAY-FLAT-BY-CLOSE-V1)** — 14:30 신규 BUY 마감(모든 진입점 서버 시계 재검증), BUY/NORMAL_EXIT/EOD_FORCED_EXIT 목적별 게이트, 15:15 EOD coordinator(DB lease·결정적 client_order_id·KIS 잔고/일별체결 대조, FLAT_CONFIRMED/FLATTEN_INCOMPLETE), KRX 휴장일 달력. 취소 주문 미구현(BLOCKER). [`docs/kis_paper_intraday_flat_by_close.md`](docs/kis_paper_intraday_flat_by_close.md)
 - **KIS Paper 최대 10종목 + 관찰 후 진입 (OBSERVE-THEN-ENTER)** — 동시 보유 10·일일 매수 1~20, 신규 BUY 전용 G0~G6 필터(driver_bridge 후보 단계, 줄이는 방향만), 사전 스윕, legacy 그림자 비교. [`docs/kis_paper_observe_then_enter.md`](docs/kis_paper_observe_then_enter.md)
+- **ETF 추세 신호 (월 1회, 표시 전용)** — `app/lowfreq/`, `GET /api/lowfreq/etf-trend`. 단타와 분리, 주문 0건. [`results/etf_trend/summary.md`](results/etf_trend/summary.md). 공개 전략 비교·장중 역풍 실측: [`research/public_benchmark/REPORT.md`](research/public_benchmark/REPORT.md)
+- **끝난 날 분봉 디스크 저장** — `app/market_data/minute_bar_store.py` (KIS 시세 모드에서만, 온전한 하루만, 전일종가 불일치 시 폐기)
 - **KIS 실시간 시세 ↔ Paper Auto Loop** — CONNECT-KIS-REALTIME-PRICE-TO-PAPER-AUTO-LOOP-V2: 4모드(VIRTUAL_ONLY/KIS_REALTIME_DRYRUN/KIS_REALTIME_PAPER_AUTO/SMOKE_TEST). `price_source="kis"`일 때만 KIS 모의주문 전송, mock 시세 전송 차단. `KIS_IS_PAPER=true`·`broker_order_type=KIS_PAPER` 유지. archive 블록1 참조
 
 ## 변경 시 동기화
