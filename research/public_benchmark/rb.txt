@@ -1,0 +1,32 @@
+returns beyond 31% limit (unadjusted/relist): 0
+raw top gainers                   | +0.772%gross n/d= 9.9 net/tr=+0.442% t=  8.8 mdd= -28% | +0.532%gross n/d= 9.9 net/tr=+0.202% t=  3.9 mdd= -38%
+share of picks at >=29% (limit-up): 0.08683254560368736
+excl limit-up                     | +0.407%gross n/d= 9.9 net/tr=+0.077% t=  1.9 mdd= -42% | +0.170%gross n/d=10.0 net/tr=-0.160% t= -3.9 mdd= -95%
+gain<20%                          | +0.443%gross n/d= 9.9 net/tr=+0.113% t=  2.9 mdd= -38% | +0.195%gross n/d=10.0 net/tr=-0.135% t= -3.5 mdd= -93%
+gain<15%                          | +0.452%gross n/d= 9.9 net/tr=+0.122% t=  3.3 mdd= -34% | +0.201%gross n/d=10.0 net/tr=-0.129% t= -3.6 mdd= -92%
+gain<10%                          | +0.431%gross n/d=10.0 net/tr=+0.101% t=  3.0 mdd= -26% | +0.213%gross n/d=10.0 net/tr=-0.117% t= -3.5 mdd= -88%
+bucket 2%-5%                      | +0.309%gross n/d=27.5 net/tr=-0.021% t= -0.8 mdd= -11% | +0.258%gross n/d=27.6 net/tr=-0.072% t= -2.2 mdd= -19%
+bucket 5%-10%                     | +0.467%gross n/d= 9.9 net/tr=+0.137% t=  2.1 mdd=  -2% | +0.275%gross n/d=12.5 net/tr=-0.055% t= -1.2 mdd=  -9%
+bucket 10%-15%                    | +0.626%gross n/d= 2.1 net/tr=+0.296% t=  2.2 mdd=  -1% | +0.263%gross n/d= 3.2 net/tr=-0.067% t= -1.0 mdd=  -3%
+bucket 15%-20%                    | +0.493%gross n/d= 1.0 net/tr=+0.163% t=  0.9 mdd=  -1% | +0.314%gross n/d= 1.4 net/tr=-0.016% t= -0.1 mdd=  -2%
+bucket 20%-28%                    | -0.059%gross n/d= 0.7 net/tr=-0.389% t= -2.0 mdd=  -2% | +0.021%gross n/d= 0.9 net/tr=-0.309% t= -2.1 mdd=  -3%
+bucket 28%-31%                    | +4.441%gross n/d= 0.9 net/tr=+4.111% t= 13.7 mdd=  -0% | +4.554%gross n/d= 0.8 net/tr=+4.224% t= 12.9 mdd=  -0%
+bucket down <-5%                  | +0.076%gross n/d=14.2 net/tr=-0.254% t= -2.0 mdd= -26% | +0.127%gross n/d=16.9 net/tr=-0.203% t= -1.7 mdd= -30%
+all universe                      | +0.188%gross n/d=199.3 net/tr=-0.142% t= -6.0 mdd= -87% | +0.185%gross n/d=199.7 net/tr=-0.145% t= -5.4 mdd= -90%
+gain5-20 & close within2% of high | +0.493%gross n/d= 5.2 net/tr=+0.163% t=  3.4 mdd= -13% | +0.275%gross n/d= 6.1 net/tr=-0.055% t= -1.2 mdd= -57%
+gain5-20 & close >5% below high   | +0.475%gross n/d= 3.7 net/tr=+0.145% t=  2.1 mdd= -23% | +0.214%gross n/d= 4.3 net/tr=-0.116% t= -2.1 mdd= -67%
+gain5-20 & inst+for>5% val        | +0.455%gross n/d= 3.3 net/tr=+0.125% t=  2.7 mdd=  -9% | +0.349%gross n/d= 5.7 net/tr=+0.019% t=  0.4 mdd= -32%
+gain5-20 & inst+for<-5%           | +0.229%gross n/d= 0.4 net/tr=-0.101% t= -0.4 mdd= -17% | +0.550%gross n/d= 0.7 net/tr=+0.220% t=  1.5 mdd= -10%
+gain5-20 cost 0.23%               | +0.481%gross n/d= 8.6 net/tr=+0.251% t=  5.8 mdd= -23% | +0.194%gross n/d= 9.3 net/tr=-0.036% t= -0.9 mdd= -77%
+gain5-20 cost 0.33%               | +0.481%gross n/d= 8.6 net/tr=+0.151% t=  3.5 mdd= -27% | +0.194%gross n/d= 9.3 net/tr=-0.136% t= -3.4 mdd= -92%
+gain5-20 cost 0.50%               | +0.481%gross n/d= 8.6 net/tr=-0.019% t= -0.4 mdd= -57% | +0.194%gross n/d= 9.3 net/tr=-0.306% t= -7.6 mdd= -99%
+gain5-20 cost 0.70%               | +0.481%gross n/d= 8.6 net/tr=-0.219% t= -5.1 mdd= -92% | +0.194%gross n/d= 9.3 net/tr=-0.506% t=-12.6 mdd=-100%
+gain5-20 +mkt filter              | +0.538%gross n/d= 2.1 net/tr=+0.208% t=  2.2 mdd= -21% | +0.350%gross n/d= 3.5 net/tr=+0.020% t=  0.3 mdd= -48%
+gain5-20 top100 liq               | +0.528%gross n/d= 5.8 net/tr=+0.198% t=  3.8 mdd= -18% | +0.248%gross n/d= 7.0 net/tr=-0.082% t= -1.9 mdd= -74%
+gain5-20 (base)                   | +0.481%gross n/d= 8.6 net/tr=+0.151% t=  3.5 mdd= -27% | +0.194%gross n/d= 9.3 net/tr=-0.136% t= -3.4 mdd= -92%
+{2015: 0.0, 2016: 15.8, 2017: 37.4, 2018: 23.1, 2019: -2.0, 2020: 85.2, 2021: -43.9, 2022: -74.1, 2023: -36.1, 2024: -58.6, 2025: -10.1, 2026: 54.5}
+worst days {Timestamp('2018-05-15 00:00:00'): -8.8, Timestamp('2023-08-16 00:00:00'): -8.3, Timestamp('2025-06-23 00:00:00'): -8.0, Timestamp('2025-04-30 00:00:00'): -7.5, Timestamp('2020-03-20 00:00:00'): -6.3, Timestamp('2016-06-21 00:00:00'): -6.0}
+same names next day open->close
+                                  | -0.613%gross n/d= 8.6 net/tr=-0.613% t= -8.1 mdd=-100% | -0.486%gross n/d= 9.3 net/tr=-0.486% t= -6.7 mdd=-100%
+universe intraday mean %/day by yr {2015: nan, 2016: -0.25999999046325684, 2017: -0.23000000417232513, 2018: -0.18000000715255737, 2019: -0.25, 2020: -0.20000000298023224, 2021: -0.23000000417232513, 2022: -0.27000001072883606, 2023: -0.18000000715255737, 2024: -0.2199999988079071, 2025: -0.10000000149011612, 2026: -0.23999999463558197}
+overnight {2015: nan, 2016: 0.17000000178813934, 2017: 0.17000000178813934, 2018: 0.12999999523162842, 2019: 0.15000000596046448, 2020: 0.3199999928474426, 2021: 0.1899999976158142, 2022: 0.05999999865889549, 2023: 0.1599999964237213, 2024: 0.10000000149011612, 2025: 0.23000000417232513, 2026: 0.5899999737739563}
