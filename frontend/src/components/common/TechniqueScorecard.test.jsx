@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { act, render, fireEvent, cleanup, waitFor } from "@testing-library/react";
 
 import { TechniqueScorecard } from "./TechniqueScorecard";
 
@@ -52,9 +52,9 @@ describe("TechniqueScorecard (S5/S6)", () => {
     try {
       const api = { performanceByTechnique: vi.fn(async () => { throw new Error("x"); }) };
       const { getByTestId } = render(<TechniqueScorecard api={api} />);
-      await vi.advanceTimersByTimeAsync(20);
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
       expect(getByTestId("technique-fail")).toBeTruthy();
-      await vi.advanceTimersByTimeAsync(12000);   // 재시도 소진(3회)
+      await act(async () => { await vi.advanceTimersByTimeAsync(12000); });   // 재시도 소진(3회)
       expect(getByTestId("technique-fail")).toBeTruthy();
       expect(api.performanceByTechnique).toHaveBeenCalledTimes(3);
     } finally {
