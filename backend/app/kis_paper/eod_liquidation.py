@@ -312,9 +312,26 @@ def _eod_audit_rows(db: Any, trading_date: str) -> list[Any]:
     ).order_by(OrderAuditLog.id.asc()).all()
 
 
+def _is_same_order(audit: Any, order: dict[str, Any], trading_date: str) -> bool:
+    """KIS 주문번호는 *영업일마다 재사용*된다 → 번호만으로 같은 주문이라 볼 수 없다.
+
+    2026-12-04 실사고: 12-03 의 010120 주문과 12-04 의 047810 주문번호가 같아 원장이
+    1주 부풀었고(EOD_OWNERSHIP_UNKNOWN) 다음 거래일 신규 BUY 가 전부 막혔다.
+    """
+    created = getattr(audit, "created_at", None)
+    return (order.get("symbol") == str(getattr(audit, "symbol", "") or "")
+            and order.get("side") == str(getattr(audit, "side", "") or "").upper()
+            and (created is None
+                 or to_kst(created if created.tzinfo else created.replace(tzinfo=timezone.utc))
+                 .date().isoformat() >= trading_date))   # 지난 영업일 행만 제외
+
+
 def bot_net_quantities(rows: list[Any], ccld_filled: dict[str, int]) -> dict[str, int]:
     """프로그램 순보유 수량 (BUY 체결 − SELL 체결). 오늘 주문은 KIS 체결수량으로 보정
-    (fill poller 미동작/지연이어도 정확) — 잔고 반영 지연 중 재매도 방지에도 사용."""
+    (fill poller 미동작/지연이어도 정확) — 잔고 반영 지연 중 재매도 방지에도 사용.
+
+    ccld_filled 는 *오늘 행에만* 맞는 번호여야 한다 — reconcile 은 날짜·종목을 확인해
+    원장에 먼저 반영하고 빈 dict 를 넘긴다."""
     net: dict[str, int] = {}
     for r in rows:
         sym = str(getattr(r, "symbol", "") or "")
@@ -355,6 +372,13 @@ async def reconcile(db: Any, broker: Any, *, trading_date: str) -> Reconciliatio
     except Exception as exc:  # noqa: BLE001
         _log.warning("[eod] list_today_orders 실패: %s", type(exc).__name__)
         return _fail(EOD_ORDERS_FAILED)
+    # 응답 시간초과로 주문번호를 못 받은 주문을 KIS 목록에서 먼저 확인한다.
+    try:
+        from app.kis_paper.lost_order_recovery import link_lost_orders
+        link_lost_orders(db, orders, trading_date=trading_date)
+    except Exception as exc:  # noqa: BLE001 — 실패하면 미확인 상태 그대로(fail-closed).
+        db.rollback()
+        _log.warning("[eod] 미확인 주문 연결 실패: %s", type(exc).__name__)
     try:
         rows = _program_audit_rows(db)
     except Exception:  # noqa: BLE001
@@ -369,7 +393,8 @@ async def reconcile(db: Any, broker: Any, *, trading_date: str) -> Reconciliatio
     fills_changed = False
     for audit in rows:
         odno = str(getattr(audit, "broker_order_id", "") or "")
-        if not odno or odno not in ccld_filled:
+        if (not odno or odno not in ccld_filled
+                or not _is_same_order(audit, ccld_by_odno[odno], trading_date)):
             continue
         confirmed = min(int(getattr(audit, "quantity", 0) or 0), ccld_filled[odno])
         if confirmed > int(getattr(audit, "filled_quantity", 0) or 0):
@@ -377,10 +402,13 @@ async def reconcile(db: Any, broker: Any, *, trading_date: str) -> Reconciliatio
             fills_changed = True
     if fills_changed:
         db.commit()
-    net = bot_net_quantities(rows, ccld_filled)
-    program_odnos = {str(getattr(r, "broker_order_id", "") or "") for r in rows} - {""}
+    net = bot_net_quantities(rows, {})   # 오늘 체결은 위에서 원장에 반영됨.
+    today_rows = [r for r in rows
+                  if (o := ccld_by_odno.get(str(getattr(r, "broker_order_id", "") or "")))
+                  and _is_same_order(r, o, trading_date)]
+    program_odnos = {str(r.broker_order_id) for r in today_rows}
     org_by_odno = {str(r.broker_order_id): str(getattr(r, "broker_org_no", "") or "")
-                   for r in rows if getattr(r, "broker_order_id", None)
+                   for r in today_rows if getattr(r, "broker_order_id", None)
                    and getattr(r, "broker_org_no", None)}
 
     held: dict[str, dict[str, int]] = {}

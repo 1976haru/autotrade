@@ -36,6 +36,9 @@ class RoundTrip:
     cost:          int    # 거래비용(왕복)
     net_pnl:       int    # 비용 차감 후
     closed_at_kst: date   # 청산(SELL) KST 날짜
+    exit_audit_id: int | None = None      # 청산 SELL order_audit_log id
+    entry_at:      datetime | None = None  # 첫 진입 시각(DB 원본, UTC)
+    exit_strategy: str = ""
     entry_audit_ids: list[int] = None  # S4: 소진된 진입 BUY order_audit_log id(들)
 
     def __post_init__(self):
@@ -72,7 +75,7 @@ def compute_round_trips(db: Session, *, mode: str | None = None) -> list[RoundTr
             continue
         side = str(r.side or "").upper()
         if side == "BUY":
-            queue[r.symbol].append([qty, price, int(r.id)])  # [qty, price, order id]
+            queue[r.symbol].append([qty, price, int(r.id), r.created_at])
             continue
         if side != "SELL":
             continue
@@ -80,9 +83,11 @@ def compute_round_trips(db: Session, *, mode: str | None = None) -> list[RoundTr
         matched_qty = 0
         buy_cost = 0
         entry_ids: list[int] = []
+        entry_at = None
         dq = queue[r.symbol]
         while remaining > 0 and dq:
             lot = dq[0]
+            entry_at = entry_at or lot[3]
             take = min(remaining, lot[0])
             buy_cost += lot[1] * take
             matched_qty += take
@@ -105,7 +110,8 @@ def compute_round_trips(db: Session, *, mode: str | None = None) -> list[RoundTr
             symbol=r.symbol, quantity=matched_qty, buy_cost=int(buy_cost),
             sell_notional=int(sell_notional), gross_pnl=int(gross),
             cost=int(cost), net_pnl=int(gross - cost), closed_at_kst=_kst_date(r.created_at),
-            entry_audit_ids=entry_ids,
+            entry_audit_ids=entry_ids, exit_audit_id=int(r.id), entry_at=entry_at,
+            exit_strategy=str(r.strategy or ""),
         ))
     return trips
 
@@ -174,6 +180,8 @@ def resolve_period(period: str, *, today: date, from_: date | None = None,
         return today - timedelta(days=today.weekday()), today  # 이번 주 월요일~오늘
     if p == "monthly":
         return today.replace(day=1), today                     # 이번 달 1일~오늘
+    if p == "all":
+        return date(2000, 1, 1), today
     if p == "custom":
         s = from_ or today
         e = to or today

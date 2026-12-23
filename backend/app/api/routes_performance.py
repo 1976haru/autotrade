@@ -86,6 +86,17 @@ async def get_performance(
     }
 
 
+@router.get("/performance/review")
+def get_trade_review(
+    period: str = Query("all"),
+    db: Session = Depends(get_db),
+) -> dict:
+    """매매 복기: 비용 반영 성적·매도 이유별·진입 시간별 + 개선 제안. 읽기 전용, KIS 호출 0."""
+    from app.performance.trade_review import compute_trade_review
+    start, end = resolve_period(period, today=today_kst())
+    return {**compute_trade_review(db, start=start, end=end), "period": period}
+
+
 @router.get("/performance/by-technique")
 def get_performance_by_technique(
     period: str = Query("daily"),

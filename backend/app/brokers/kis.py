@@ -78,6 +78,13 @@ def _int(v) -> int:
         return 0
 
 
+def _avg_price(row: dict) -> int:
+    try:
+        return int(float(row.get("avg_prvs") or row.get("ccld_avg_prvs") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def parse_ccld_row(row: dict) -> dict:
     """KIS 일별주문체결 1행 → 잔량 포함 dict (EOD 대조용, 순수 함수).
 
@@ -99,6 +106,7 @@ def parse_ccld_row(row: dict) -> dict:
         "side":      _kis_side_to_order_side(row.get("sll_buy_dvsn_cd", "02")).value,
         "ord_qty":   ord_qty,
         "filled":    filled,
+        "avg_price": _avg_price(row),
         "remaining": remaining,
         "canceled":  canceled,
         "ord_tmd":   str(row.get("ord_tmd") or ""),
@@ -352,7 +360,14 @@ class KisBrokerAdapter(BrokerAdapter):
                 **extra,
             )
         except KisApiError as e:
-            raise e
+            # EGW00201(초당 거래건수 초과)은 게이트웨이가 주문을 *처리 전에* 돌려보낸 확정
+            # 거절이다. 예외로 두면 원장에 '결과 불명'으로 남아 EOD 가 재매도를 하지 않는다
+            # (보유가 밤을 넘김). 청산(SELL)만 거절로 기록해 기존 재시도 규칙을 타게 한다.
+            if is_buy or "EGW00201" not in str(e):
+                raise
+            return OrderResult(order_id="", status=OrderStatus.REJECTED, symbol=order.symbol,
+                               side=order.side, quantity=order.quantity,
+                               message="[EGW00201] 초당 거래건수 초과 — KIS 미접수")
         # A submitted order changes cash/positions — drop the balance cache so
         # the next read reflects the order instead of a pre-order snapshot.
         self._balance_cache = None
