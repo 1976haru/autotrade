@@ -26,6 +26,7 @@ import {
 } from "../../utils/referenceHome";
 import { RuntimeConfigCard } from "./RuntimeConfigCard";
 import { PerformanceCard } from "./PerformanceCard";
+import { TradeReviewCard } from "./TradeReviewCard";
 import { LivePositionsCard } from "./LivePositionsCard";
 import { ManualHoldingsCard } from "./ManualHoldingsCard";
 import { ManualPortfolioCard } from "./ManualPortfolioCard";
@@ -453,6 +454,7 @@ export function ReferenceHome({
           )}
           {/* P3: 성과 대시보드 — 계좌정보 카드 하단(승률·손익비·순손익 + 봇 vs 지수) */}
           <PerformanceCard />
+          <TradeReviewCard />
           {/* shadow 필터 판정 한 줄 — daily_log.csv 최신 행 */}
           {shadowFilter?.available && (
             <div data-testid="refhome-shadow-verdict" style={{

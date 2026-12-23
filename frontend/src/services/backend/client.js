@@ -206,6 +206,8 @@ export const backendApi = {
     if (to) qs.set("to", to);
     return backendFetch(`/api/performance?${qs.toString()}`);
   },
+  performanceReview: ({ period = "all" } = {}) =>
+    backendFetch(`/api/performance/review?period=${encodeURIComponent(period)}`),
   performanceByTechnique: ({ period = "daily" } = {}) =>
     backendFetch(`/api/performance/by-technique?period=${encodeURIComponent(period)}`),
   // AI 에이전트 대시보드 (읽기 전용).

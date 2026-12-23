@@ -1160,6 +1160,7 @@ class EodGuardian:
         self._stop_event: asyncio.Event | None = None
         self.last_result: dict[str, Any] | None = None
         self.last_morning_recovery_result: dict[str, Any] | None = None
+        self.last_lost_order_result: dict[str, Any] | None = None
         self.last_started_at: datetime | None = None
         self.last_finished_at: datetime | None = None
         self.last_successful_at: datetime | None = None
@@ -1186,6 +1187,12 @@ class EodGuardian:
         self.last_started_at = self._now()
         try:
             self.last_result = await self._driver.maybe_eod_step(now or self.last_started_at)
+            try:
+                from app.kis_paper.lost_order_recovery import run_lost_order_step
+                self.last_lost_order_result = await run_lost_order_step(
+                    now=now or self.last_started_at, settings=self._driver._settings())
+            except Exception as exc:  # noqa: BLE001 — 실패하면 BUY 차단이 그대로 유지된다.
+                _log.warning("[eod-guardian] lost order check failed: %s", type(exc).__name__)
             try:
                 from app.kis_paper.morning_recovery import run_morning_recovery_step
                 s = self._driver._settings()
