@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes_agents import router as agents_router
 from app.api.routes_notifications import router as notifications_router
+from app.api.routes_rebound import router as rebound_router
 from app.api.routes_auto_trader import router as auto_trader_router
 from app.api.routes_auto_paper import router as auto_paper_router
 from app.api.routes_runtime_config import router as runtime_config_router
@@ -494,6 +495,7 @@ app.include_router(agent_dashboard_router, prefix="/api")
 app.include_router(briefing_router, prefix="/api")
 app.include_router(preflight_router, prefix="/api")
 app.include_router(notifications_router, prefix="/api")
+app.include_router(rebound_router, prefix="/api")
 app.include_router(monitoring_router, prefix="/api")
 app.include_router(analytics_router, prefix="/api")
 app.include_router(reporting_router, prefix="/api")

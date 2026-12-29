@@ -1,0 +1,82 @@
+.rb-panel {
+  border: 1px solid var(--c-border, #ccd9dc);
+  border-radius: 12px;
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  color: var(--c-text);
+  line-height: 1.6;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.rb-panel summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+.rb-panel span,
+.rb-panel p {
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--c-text-2);
+  line-height: 1.7;
+}
+.rb-panel fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  border: 0;
+  padding: 14px 0 4px;
+  min-width: 0;
+}
+.rb-panel input,
+.rb-panel select,
+.rb-panel textarea,
+.rb-panel button {
+  background: var(--c-bg, #fff);
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--c-border, #ccdadb);
+  border-radius: 8px;
+  max-width: 100%;
+  padding: 6px;
+}
+.rb-panel input[type="checkbox"] {
+  width: auto;
+}
+.rb-panel button {
+  background: #086656;
+  color: white;
+  padding: 7px 16px;
+  cursor: pointer;
+  border: 0;
+  font-weight: 700;
+}
+.rb-panel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.rb-panel .rb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 10px;
+}
+.rb-panel article {
+  padding: 14px;
+  border: 1px solid var(--c-border, #ccd9dc);
+  border-left: 4px solid #16a388;
+  border-radius: 10px;
+}
+.rb-panel textarea {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  height: 94px;
+  font: 12px monospace;
+}
+.rb-panel .rb-setup {
+  border-top: 1px solid var(--c-border, #ccd9dc);
+  padding-top: 10px;
+}
+.rb-panel .rb-setup button {
+  margin: 6px;
+}
