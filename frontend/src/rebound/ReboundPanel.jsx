@@ -1,205 +1,31 @@
-import { useState } from "react";
-import { backendFetch } from "../services/backend/client";
-import { rules } from "./rules";
-import script from "./Rebound.gs?raw";
-import shared from "./rules.js?raw";
+import { useState, useEffect } from "react";
+import {
+  mail,
+  collect,
+  plan,
+  schedule,
+  lastStatus,
+  reliable as hasPositions,
+  owned,
+} from "./integration";
+import { report } from "./report";
 import "./rebound.css";
-
-const key = "haru.rebound.close.v2";
 const percent = (n) => (n > 0 ? "+" : "") + n.toFixed(2) + "%";
 const money = (n) => n.toLocaleString("ko-KR") + "원";
-function historyBefore(day) {
-  try {
-    const data = JSON.parse(localStorage.getItem(key) || "[]");
-    return data
-      .filter(
-        (x) =>
-          /^\d{8}$/.test(x.day) &&
-          x.day < day &&
-          Array.isArray(x.picks) &&
-          x.picks.every((p) => /^\d{6}$/.test(p.code)),
-      )
-      .slice(-3);
-  } catch {
-    return [];
-  }
-}
-async function load(kind, codes) {
-  if (!codes.length) return {};
-  return backendFetch("/api/rebound/data", {
-    method: "POST",
-    body: JSON.stringify({ kind, codes }),
-    signal: AbortSignal.timeout(65000),
-  });
-}
-async function collect(cfg) {
-  const snapshot = await backendFetch("/api/rebound/market", {
-    cache: "no-store",
-    signal: AbortSignal.timeout(18000),
-  });
-  let raw = {},
-    quality;
-  const api = rules(cfg, {
-    quotes_: () => snapshot.stocks,
-    charts_: (codes) =>
-      Object.fromEntries(codes.map((c) => [c, api.bars_(raw[c])])),
-    financials_: () => quality,
-    disclosures_: () => ({
-      flags: {},
-      note: "PC에서는 공시를 직접 확인하세요. 메일은 별도로 공시 필터를 설정할 수 있습니다.",
-    }),
-  });
-  const k = api.kst_(new Date(snapshot.at)),
-    m = api.market_(k);
-  if (!m)
-    throw Error("오늘 시세가 없습니다. 휴장 또는 자료 지연을 확인하세요.");
-  const prior = historyBefore(k.day),
-    last = prior.at(-1);
-  const morning =
-    k.min >= 550 &&
-    k.min <= 630 &&
-    last?.picks.length > 0 &&
-    last.day >= api.back_(k.day, 10);
-  const codes = morning
-    ? last.picks.map((x) => x.code)
-    : Array.from(
-        new Set([
-          ...m.ready.map((x) => x.itemCode),
-          ...prior.flatMap((x) => x.picks.map((p) => p.code)),
-        ]),
-      );
-  raw = await load("charts", codes);
-  let result;
-  if (morning) {
-    result = api.morning_(k, m, last);
-    if (!result)
-      throw Error(
-        "직전 거래일의 마감 기록이 없습니다. 이전 후보는 재사용하지 않습니다.",
-      );
-  } else {
-    quality = await load("quality", api.scan_(k, m, prior));
-    result = api.scan_(k, m, prior);
-  }
-  let warning = "";
-  if (!m.early && !morning) {
-    const picks = result.picks.map(({ code, name, group, c, score }) => ({
-      code,
-      name,
-      group,
-      c,
-      score,
-    }));
-    try {
-      localStorage.setItem(
-        key,
-        JSON.stringify([...prior, { day: k.day, picks }].slice(-3)),
-      );
-    } catch {
-      warning = "이 기기에 마감 이력을 저장하지 못했습니다.";
-    }
-  }
-  return {
-    ...result,
-    warning,
-    when: api.fmt(k.day) + " " + k.hm + " KST",
-    mode: morning ? "아침 재점검" : m.early ? "장중 잠정" : "마감 후",
-    m,
-  };
-}
-
-function MailSetup({ cfg, manual }) {
-  const [to, setTo] = useState(""),
-    [status, setStatus] = useState("");
-  const valid = /^[a-zA-Z0-9._-]{2,40}@naver\.com$/i.test(to.trim());
-  const scriptCfg = {
-    ...cfg,
-    exclude: manual,
-    to: to.trim(),
-    time: "16:40",
-    morning: true,
-    fee: 0.25,
-  };
-  const source = valid
-    ? script.replace(
-        /^const CFG = .*$/m,
-        () => "const CFG = " + JSON.stringify(scriptCfg) + ";",
-      ) +
-      "\n" +
-      shared.replace("export function rules", "function rules")
-    : "";
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(source);
-      setStatus("복사했습니다. 개인용 Apps Script 프로젝트에 붙여넣으세요.");
-    } catch {
-      setStatus("아래 코드를 클릭한 뒤 Ctrl+A, Ctrl+C를 누르세요.");
-    }
-  }
-  return (
-    <details className="rb-setup">
-      <summary>네이버 메일 예약 설정</summary>
-      <p>
-        거래일 16:40 마감 보고서 · 후보가 있으면 다음 거래일 09:10 재점검 · 한국
-        시간 기준으로 발송이 지연될 수 있습니다.
-      </p>
-      <p>
-        입력한 제외 코드만 메일에 적용합니다. 계좌와 보유 내역은 보내지
-        않습니다. PC 조회 기록과 메일 기록은 별개입니다.
-      </p>
-      <label>
-        본인 네이버 메일{" "}
-        <input
-          value={to}
-          autoComplete="off"
-          placeholder="아이디@naver.com"
-          onChange={(e) => {
-            setTo(e.target.value);
-            setStatus("");
-          }}
-        />
-      </label>
-      <button type="button" disabled={!valid} onClick={copy}>
-        설치 코드 복사
-      </button>
-      <div role="status">{status}</div>
-      {valid && (
-        <textarea
-          aria-label="예약 코드"
-          readOnly
-          value={source}
-          onFocus={(e) => e.target.select()}
-        />
-      )}
-      <p>
-        브라우저에서 script.google.com을 열고 개인 프로젝트에 붙여넣은 뒤
-        저장하세요. testMail로 수신 확인 후 setup을 실행합니다. stop으로
-        중지합니다. 코드에 수신 주소가 포함되므로 공개하지 마세요.
-      </p>
-    </details>
-  );
-}
-
-export function ReboundPanel({ portfolio }) {
-  const [minimum, setMin] = useState(55),
-    [max, setMax] = useState(7);
-  const [exclude, setExclude] = useState(""),
-    [skip, setSkip] = useState(false);
+export function ReboundPanel({ portfolio, inline = false }) {
+  const [minimum, setMin] = useState(() => plan()?.minimum ?? 55),
+    [max, setMax] = useState(() => plan()?.max ?? 7);
+  const [exclude, setExclude] = useState(
+      () => plan()?.exclude.join(", ") || "",
+    ),
+    [skip, setSkip] = useState(() => plan()?.skip ?? false);
   const [result, setResult] = useState(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const manual = [...new Set(exclude.split(/[,\s]+/).filter(Boolean))];
   const valid = manual.length <= 40 && manual.every((c) => /^\d{6}$/.test(c));
-  const reliable =
-    portfolio?.ready &&
-    !portfolio.stale &&
-    !portfolio.error &&
-    !portfolio.loading &&
-    Array.isArray(portfolio.positions);
-  const held = new Set(
-    (portfolio?.positions || [])
-      .filter((p) => p.qty > 0)
-      .map((p) => String(p.code).replace(/^A/, "").padStart(6, "0")),
-  );
+  const reliable = hasPositions(portfolio),
+    held = owned(portfolio);
   const cfg = {
     guard: true,
     minimum,
@@ -228,7 +54,7 @@ export function ReboundPanel({ portfolio }) {
   }
   const list = result?.checks || result?.picks || [];
   return (
-    <details className="rb-panel">
+    <details className="rb-panel" open={inline}>
       <summary>
         반등 후보 <span>코스피 대형주 · 관찰 전용</span>
       </summary>
@@ -327,7 +153,7 @@ export function ReboundPanel({ portfolio }) {
                     </p>
                     <details>
                       <summary>점수 근거 보기</summary>RSI {x.rsi.toFixed(1)}
-                       20일선 대비 {percent(x.dist)} 거래량 {x.vm.toFixed(2)}
+                      20일선 대비 {percent(x.dist)} 거래량 {x.vm.toFixed(2)}
                       배<br />
                       {[
                         "가격 위치",
@@ -353,6 +179,7 @@ export function ReboundPanel({ portfolio }) {
               {result.follow.join(" / ")}
             </p>
           )}
+          {result.review && <p>{result.review}</p>}
           <p>{result.note}</p>
         </div>
       )}
@@ -361,7 +188,162 @@ export function ReboundPanel({ portfolio }) {
         기기의 마감 조회 이력 3회로 다음 거래일 09:10~10:30에 재점검합니다.
         점검할 기록이 없으면 장중 잠정치를 표시합니다.
       </p>
-      {valid && <MailSetup cfg={cfg} manual={manual} />}
+      <MailSetup
+        cfg={{ minimum, max, skip, exclude: manual }}
+        valid={valid}
+        result={result}
+        busy={busy}
+      />
+    </details>
+  );
+}
+
+function MailSetup({ cfg, valid, result, busy }) {
+  const [address, setAddress] = useState("");
+  const [state, setState] = useState(null);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState("");
+  const [stored, setStored] = useState(plan);
+  const [last, setLast] = useState(lastStatus);
+  const changed = stored && JSON.stringify(stored) !== JSON.stringify(cfg);
+  useEffect(() => {
+    const refresh = () => {
+      setLast(lastStatus());
+      setStored(plan());
+    };
+    window.addEventListener("rb-status", refresh);
+    return () => window.removeEventListener("rb-status", refresh);
+  }, []);
+  async function act(name) {
+    setPending(true);
+    setMessage("");
+    try {
+      if (name === "start" || name === "stop") {
+        schedule(name === "start" ? cfg : null);
+        return;
+      }
+      if (name === "disconnect" || name === "connect") schedule(null);
+      if (name === "connect")
+        setMessage(
+          "Windows 입력창에 네이버 애플리케이션 비밀번호를 입력하세요.",
+        );
+      const data = await mail(
+        name,
+        name === "connect"
+          ? { address: address.trim() }
+          : name === "send"
+            ? report(result)
+            : {},
+      );
+      if (name === "send")
+        setMessage("본인 네이버 메일로 발송 요청을 완료했습니다.");
+      else {
+        setState(data);
+        setAddress("");
+        setMessage(
+          name === "connect"
+            ? "테스트 발송 성공 · 받은메일함을 확인하세요."
+            : name === "disconnect"
+              ? "이 PC의 메일 연결을 해제했습니다."
+              : "",
+        );
+      }
+    } catch (e) {
+      setMessage(e.message || "메일 연결 확인 필요");
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <details
+      className="rb-setup"
+      onToggle={(e) => {
+        if (e.currentTarget.open && !state && !pending) act("status");
+      }}
+    >
+      <summary>
+        네이버 메일 · {stored ? "자동 발송 켜짐" : "자동 발송 꺼짐"}
+      </summary>
+      <p>
+        PC와 Agent Trader가 실행 중일 때 한국 시간 16:40에 마감 후보, 다음
+        거래일 09:10에 재점검 결과를 보냅니다. 절전 중에는 발송되지 않습니다.
+      </p>
+      {state?.connected ? (
+        <>
+          <strong>{state.mask} 연결됨</strong>
+          <button
+            type="button"
+            disabled={busy || pending || !result}
+            onClick={() => act("send")}
+          >
+            현재 결과 보내기
+          </button>
+          <button
+            type="button"
+            disabled={!valid || pending || (stored && !changed)}
+            onClick={() => act("start")}
+          >
+            {stored ? "현재 조건으로 예약 변경" : "자동 발송 켜기"}
+          </button>
+          <button
+            type="button"
+            disabled={!stored || pending}
+            onClick={() => act("stop")}
+          >
+            예약 중지
+          </button>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => act("disconnect")}
+          >
+            연결 해제
+          </button>
+          {stored && (
+            <p>
+              예약 조건 · {stored.minimum}점 이상 · 최대 {stored.max}개 · 제외{" "}
+              {stored.exclude.length}개 · 보유 종목{" "}
+              {stored.skip ? "제외" : "포함"}
+              {changed ? " · 현재 변경사항 미반영" : ""}
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <p>
+            네이버에서 2단계 인증과 IMAP/SMTP를 켜고 앱 비밀번호를 발급하세요.
+            연결하면 본인에게 테스트 메일을 보내고 Windows 자격 증명 관리자에
+            저장합니다. 로그인 비밀번호는 입력하지 마세요.
+          </p>
+          <input
+            aria-label="본인 네이버 주소"
+            placeholder="아이디@naver.com"
+            autoComplete="off"
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+          />
+          <button
+            type="button"
+            disabled={
+              pending || !/^[-a-z0-9._]{2,40}@naver\.com$/i.test(address.trim())
+            }
+            onClick={() => act("connect")}
+          >
+            연결 및 테스트 발송
+          </button>
+          {stored && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => act("stop")}
+            >
+              예약 중지
+            </button>
+          )}
+        </>
+      )}
+      <div role="status">{message}</div>
+      <small>{last}</small>
     </details>
   );
 }

@@ -33,6 +33,8 @@ import { ManualPortfolioCard } from "./ManualPortfolioCard";
 import { RiskProfileSwitchCard } from "./RiskProfileSwitchCard";
 import { TechniqueScorecard } from "./TechniqueScorecard";
 import { AgentDashboard } from "./AgentDashboard";
+import { ReboundPanel } from "../../rebound/ReboundPanel";
+import { ErrorBoundary } from "../ErrorBoundary";
 import { BriefingBoard } from "./BriefingBoard";
 import { PreflightPanel } from "./PreflightPanel";
 import { IntradaySessionPanel } from "./IntradaySessionPanel";
@@ -98,6 +100,7 @@ export function ReferenceHome({
   const [rtConfig, setRtConfig] = useState(null);        // R3: 런타임 설정(실효값)
   const [livePos, setLivePos] = useState(null);          // M3: 라이브 포지션
   const [shadowFilter, setShadowFilter] = useState(null); // shadow 필터 판정(daily_log.csv 최신)
+  const [rbOpen, setRbOpen] = useState(false);
   const [themeBriefing, setThemeBriefing] = useState(null); // 테마 브리핑 2단계: 전일 미국 테마 ETF 등락(정보 표시 전용)
   const [theme, setTheme] = usePersistedState("refhome_theme", "light", (v) => v === "light" || v === "dark");
 
@@ -281,6 +284,10 @@ export function ReferenceHome({
 
       {/* 우상단 네비: [오늘 아침 브리핑](G1 드롭다운) + 다크/밝기 토글 */}
       <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <button type="button" aria-expanded={rbOpen} onClick={() => setRbOpen(v => !v)}
+          style={{ background: rbOpen ? "#086656" : C.surface, color: rbOpen ? "white" : C.text, border: "1px solid #269a87", borderRadius: 999, padding: "7px 14px", fontWeight: 700, cursor: "pointer", fontSize: F.sm }}>
+          반등 후보
+        </button>
         <BriefingBoard />
         <button type="button" data-testid="refhome-theme-toggle"
           onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -288,6 +295,8 @@ export function ReferenceHome({
           {theme === "dark" ? "☀️ 밝게 보기" : "🌙 어둡게 보기"}
         </button>
       </div>
+
+      {rbOpen && <ErrorBoundary label="반등 관찰"><ReboundPanel portfolio={portfolio} inline /></ErrorBoundary>}
 
       {/* ⑥ 긴급정지 풀폭 배너 */}
       {emergencyStop && (

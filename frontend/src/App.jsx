@@ -7,6 +7,7 @@ import { TopBar }       from "./components/layout/TopBar";
 import { BottomNav }    from "./components/layout/BottomNav";
 import { TopNav }       from "./components/layout/TopNav";
 import { Dashboard }    from "./components/tabs/Dashboard";
+import { ReboundClock } from "./rebound/ReboundClock";
 import { ReboundPanel } from "./rebound/ReboundPanel";
 import { ReferenceHome } from "./components/common/ReferenceHome";
 import { usePersistedState } from "./store/usePersistedState";
@@ -141,7 +142,8 @@ function AppShell() {
       <ReleaseNotesAutoPopup />
       <div style={{ flex:1, overflowY:"auto", padding:"14px 14px 90px", scrollbarWidth:"thin" }}>
         <ErrorBoundary label="현재 탭">
-          {tab === "dash" && <ErrorBoundary label="반등 관찰"><ReboundPanel portfolio={portfolio} /></ErrorBoundary>}
+          <ReboundClock portfolio={portfolio} />
+          {tab === "dash" && homeView === "expert" && <ErrorBoundary label="반등 관찰"><ReboundPanel portfolio={portfolio} /></ErrorBoundary>}
           {renderTab()}
         </ErrorBoundary>
       </div>

@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { rules } from "./rules";
-import mail from "./Rebound.gs?raw";
-import source from "./rules.js?raw";
-import { runInNewContext } from "node:vm";
 
 const cfg = { minimum: 55, guard: true, max: 7, exclude: [] };
 const api = rules(cfg, {});
@@ -50,15 +47,5 @@ describe("반등 후보", () => {
     expect(() => m.market_({ ...k, min: 570 })).toThrow(/지연/);
     stocks.push(stocks[0]);
     expect(() => m.market_(k)).toThrow(/중복/);
-  });
-  it("메일 코드 결합, 수신자 검사와 비용 차감", () => {
-    const bundle =
-      mail + "\n" + source.replace("export function rules", "function rules");
-    const run = (s) => runInNewContext(bundle + "\n" + s, {});
-    expect(() => run("recipient_()")).toThrow();
-    expect(
-      run(`const store={getProperty:key=>key==="recheck_v2"?JSON.stringify({day:'20260102',items:[['005930',100,true],['000660',100,false]]}):null,setProperty:()=>{}};
- review_({day:'20260102'},{ready:[{itemCode:'005930',closePrice:101},{itemCode:'000660',closePrice:99}]},store)`),
-    ).toContain("통과 1건 +0.75%  /  보류 1건 -1.25%");
   });
 });
