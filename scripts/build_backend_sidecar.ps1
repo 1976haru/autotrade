@@ -73,7 +73,7 @@ Push-Location $backend
 try {
     & python -m pip install --quiet -r requirements.txt
     if ($LASTEXITCODE -ne 0) { throw "pip install -r requirements failed" }
-    & python -m pip install --quiet "pyinstaller>=6.0"
+    & python -m pip install --quiet "pyinstaller>=6.0" "pywin32>=306"
     if ($LASTEXITCODE -ne 0) { throw "pip install pyinstaller failed" }
 } catch {
     Write-Host "[ERR] $_" -ForegroundColor Red

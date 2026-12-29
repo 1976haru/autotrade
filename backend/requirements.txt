@@ -10,4 +10,3 @@ anthropic>=0.40
 pytest>=8.0
 pytest-timeout>=2.3
 ruff>=0.6
-pywin32>=306; sys_platform == "win32"
