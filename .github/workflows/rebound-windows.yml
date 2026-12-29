@@ -9,6 +9,8 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 55
+    env:
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,6 +26,13 @@ jobs:
         run: |
           npm --prefix frontend ci
           if ($LASTEXITCODE -ne 0) { throw "frontend dependencies failed" }
+          npm --prefix frontend run build
+          if ($LASTEXITCODE -ne 0) { throw "frontend build failed" }
+          # Tauri resolves the app root to frontend/ on hosted Windows. Do not prepend frontend/ twice.
+          $configPath = "src-tauri/tauri.conf.json"
+          $config = Get-Content -Raw $configPath | ConvertFrom-Json
+          $config.build.beforeBuildCommand = ""
+          $config | ConvertTo-Json -Depth 20 | Set-Content -Encoding utf8 $configPath
           ./scripts/build_backend_sidecar.ps1 -Clean
           if ($LASTEXITCODE -ne 0) { throw "backend packaging failed" }
           if (-not (Get-ChildItem src-tauri/binaries/autotrade-backend -Filter win32cred*.pyd -Recurse)) { throw "Missing Windows credentials extension" }
