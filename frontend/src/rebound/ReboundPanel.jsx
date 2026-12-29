@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   mail,
   collect,
@@ -200,9 +200,12 @@ export function ReboundPanel({ portfolio, inline = false }) {
 
 function MailSetup({ cfg, valid, result, busy }) {
   const [address, setAddress] = useState("");
+  const password = useRef(null);
   const [state, setState] = useState(null);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState("");
+  const lock = useRef(false);
   const [message, setMessage] = useState("");
+  const [problem, setProblem] = useState(false);
   const [stored, setStored] = useState(plan);
   const [last, setLast] = useState(lastStatus);
   const changed = stored && JSON.stringify(stored) !== JSON.stringify(cfg);
@@ -215,135 +218,219 @@ function MailSetup({ cfg, valid, result, busy }) {
     return () => window.removeEventListener("rb-status", refresh);
   }, []);
   async function act(name) {
-    setPending(true);
+    if (lock.current) return;
+    lock.current = true;
+    setPending(name);
+    setProblem(false);
     setMessage("");
     try {
       if (name === "start" || name === "stop") {
         schedule(name === "start" ? cfg : null);
+        setMessage(
+          name === "start"
+            ? "자동 발송 조건을 저장했습니다."
+            : "예약을 중지했습니다.",
+        );
         return;
       }
-      if (name === "disconnect" || name === "connect") schedule(null);
-      if (name === "connect")
+      let payload = {};
+      if (name === "connect-inline") {
+        if (!/^[-a-z0-9._]{2,40}@naver\.com$/i.test(address.trim()))
+          throw Error("본인 네이버 주소를 입력하세요.");
+        if (!password.current?.value.trim())
+          throw Error("앱 비밀번호를 입력하세요.");
+        payload = {
+          address: address.trim(),
+          appPassword: password.current.value,
+        };
+        password.current.value = "";
+      } else if (name === "send") {
+        payload = report(result);
+      }
+      const data = await mail(name, payload);
+      if (name === "receipt") {
         setMessage(
-          "Windows 입력창에 네이버 애플리케이션 비밀번호를 입력하세요.",
+          data.found
+            ? "받은메일함 도착 확인 · " + data.code
+            : "아직 받은메일함에서 찾지 못했습니다. 1분 뒤 다시 확인하거나 전체메일과 스팸함에서 " +
+                data.code +
+                "를 검색하세요.",
         );
-      const data = await mail(
-        name,
-        name === "connect"
-          ? { address: address.trim() }
-          : name === "send"
-            ? report(result)
-            : {},
-      );
-      if (name === "send")
-        setMessage("본인 네이버 메일로 발송 요청을 완료했습니다.");
-      else {
+      } else if (name === "send") {
+        setMessage(
+          "네이버 서버가 보고서를 접수했습니다. 전체메일에서 Agent Trader를 검색하세요.",
+        );
+      } else {
         setState(data);
-        setAddress("");
-        setMessage(
-          name === "connect"
-            ? "테스트 발송 성공 · 받은메일함을 확인하세요."
-            : name === "disconnect"
-              ? "이 PC의 메일 연결을 해제했습니다."
-              : "",
-        );
+        if (name === "connect-inline" || name === "test") {
+          setAddress("");
+          setMessage(
+            "네이버 서버가 테스트 메일을 접수했습니다. 아래 ‘받은메일함 도착 확인’을 눌러 주세요.",
+          );
+        } else if (name === "disconnect") {
+          schedule(null);
+          setMessage("이 PC에서 연결과 예약을 해제했습니다.");
+        }
       }
     } catch (e) {
-      setMessage(e.message || "메일 연결 확인 필요");
+      setProblem(true);
+      setMessage(e.message || "메일 연결을 확인하세요.");
     } finally {
-      setPending(false);
+      lock.current = false;
+      setPending("");
     }
   }
+  const active = !!pending;
   return (
     <details
       className="rb-setup"
       onToggle={(e) => {
-        if (e.currentTarget.open && !state && !pending) act("status");
+        if (!e.currentTarget.open) {
+          if (password.current) password.current.value = "";
+          return;
+        }
+        if (!state && !active) act("status");
       }}
     >
       <summary>
         네이버 메일 · {stored ? "자동 발송 켜짐" : "자동 발송 꺼짐"}
       </summary>
-      <p>
-        PC와 Agent Trader가 실행 중일 때 한국 시간 16:40에 마감 후보, 다음
-        거래일 09:10에 재점검 결과를 보냅니다. 절전 중에는 발송되지 않습니다.
-      </p>
       {state?.connected ? (
-        <>
+        <div className="rb-line">
           <strong>{state.mask} 연결됨</strong>
+          <button type="button" disabled={active} onClick={() => act("test")}>
+            테스트 다시 보내기
+          </button>
           <button
             type="button"
-            disabled={busy || pending || !result}
+            disabled={active || busy || !result}
             onClick={() => act("send")}
           >
             현재 결과 보내기
           </button>
           <button
+            className="rb-outline"
             type="button"
-            disabled={!valid || pending || (stored && !changed)}
-            onClick={() => act("start")}
-          >
-            {stored ? "현재 조건으로 예약 변경" : "자동 발송 켜기"}
-          </button>
-          <button
-            type="button"
-            disabled={!stored || pending}
-            onClick={() => act("stop")}
-          >
-            예약 중지
-          </button>
-          <button
-            type="button"
-            disabled={pending}
+            disabled={active}
             onClick={() => act("disconnect")}
           >
             연결 해제
           </button>
-          {stored && (
-            <p>
-              예약 조건 · {stored.minimum}점 이상 · 최대 {stored.max}개 · 제외{" "}
-              {stored.exclude.length}개 · 보유 종목{" "}
-              {stored.skip ? "제외" : "포함"}
-              {changed ? " · 현재 변경사항 미반영" : ""}
-            </p>
-          )}
-        </>
+        </div>
       ) : (
         <>
           <p>
-            네이버에서 2단계 인증과 IMAP/SMTP를 켜고 앱 비밀번호를 발급하세요.
-            연결하면 본인에게 테스트 메일을 보내고 Windows 자격 증명 관리자에
-            저장합니다. 로그인 비밀번호는 입력하지 마세요.
+            네이버 2단계 인증과 IMAP/SMTP 사용을 켜세요. 이 화면에 네이버에서
+            발급받은 앱 비밀번호만 입력하세요. 로그인 비밀번호는 사용하지
+            마세요.
           </p>
-          <input
-            aria-label="본인 네이버 주소"
-            placeholder="아이디@naver.com"
-            autoComplete="off"
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-          />
-          <button
-            type="button"
-            disabled={
-              pending || !/^[-a-z0-9._]{2,40}@naver\.com$/i.test(address.trim())
-            }
-            onClick={() => act("connect")}
-          >
-            연결 및 테스트 발송
-          </button>
-          {stored && (
+          <div className="rb-line">
+            <label>
+              본인 네이버 주소
+              <input
+                aria-label="본인 네이버 주소"
+                type="email"
+                disabled={active}
+                placeholder="아이디@naver.com"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                autoComplete="off"
+              />
+            </label>
+            <label>
+              앱 비밀번호
+              <input
+                ref={password}
+                type="password"
+                aria-label="앱 비밀번호"
+                disabled={active}
+                autoComplete="new-password"
+                placeholder="네이버 앱 비밀번호 입력"
+                maxLength={128}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    act("connect-inline");
+                  }
+                }}
+              />
+            </label>
             <button
               type="button"
-              disabled={pending}
-              onClick={() => act("stop")}
+              disabled={active}
+              onClick={() => act("connect-inline")}
             >
-              예약 중지
+              연결 및 테스트 발송
             </button>
-          )}
+          </div>
+          <small>
+            본인 주소로 한 통을 보내고 접수되면 Windows 자격 증명 관리자에
+            저장합니다.
+          </small>
         </>
       )}
-      <div role="status">{message}</div>
-      <small>{last}</small>
+      <div
+        role="status"
+        aria-live="polite"
+        className={problem ? "rb-bad" : "rb-feedback"}
+      >
+        {active
+          ? pending === "status"
+            ? "저장된 연결 확인 중…"
+            : pending === "receipt"
+              ? "받은메일함 확인 중…"
+              : pending === "disconnect"
+                ? "연결 해제 중…"
+                : "네이버 연결 및 발송 처리 중…"
+          : message}
+      </div>
+      {state?.code && (
+        <div className="rb-receipt">
+          <b>최근 테스트 · {state.code}</b>
+          <button
+            type="button"
+            disabled={active}
+            onClick={() => act("receipt")}
+          >
+            받은메일함 도착 확인
+          </button>
+          <div>
+            버튼을 누를 때만 받은메일함에서 이 테스트의 메시지 ID를 검색합니다.
+            메일 본문은 읽지 않습니다.
+          </div>
+        </div>
+      )}
+      {state?.connected && (
+        <button
+          type="button"
+          disabled={active || !valid || !!(stored && !changed)}
+          onClick={() => act("start")}
+        >
+          {stored ? "현재 조건으로 예약 변경" : "자동 발송 켜기"}
+        </button>
+      )}
+      {stored && (
+        <button
+          type="button"
+          className="rb-outline"
+          disabled={active}
+          onClick={() => act("stop")}
+        >
+          예약 중지
+        </button>
+      )}
+      {stored && (
+        <p>
+          예약 조건 · {stored.minimum}점 이상 · 최대 {stored.max}개 · 제외{" "}
+          {stored.exclude.length}개 · 보유 종목 {stored.skip ? "제외" : "포함"}
+          {changed ? " · 변경사항 미반영" : ""}
+        </p>
+      )}
+      <p>
+        PC와 앱이 실행 중일 때 16:40 마감 후보, 다음 거래일 09:10 재점검 결과를
+        발송합니다. 절전 중에는 발송되지 않습니다.
+      </p>
+      {last && <small>이전 예약 기록 · {last}</small>}
     </details>
   );
 }

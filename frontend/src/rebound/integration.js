@@ -1,5 +1,8 @@
 import { backendFetch } from "../services/backend/client";
-import { readDesktopPortInfo } from "../desktop/backendIdentity";
+import {
+  readDesktopPortInfo,
+  judgeBackendIdentity,
+} from "../desktop/backendIdentity";
 import { rules } from "./rules";
 import { review, due, report } from "./report";
 
@@ -39,14 +42,62 @@ export async function mail(action, data = {}) {
   const desktop = await readDesktopPortInfo();
   if (!desktop?.instanceId)
     throw Error("메일은 Windows Agent Trader 실행본에서만 연결됩니다.");
-  return backendFetch("/api/rebound/mail/" + action, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Rebound-Instance": desktop.instanceId,
-    },
-    body: JSON.stringify(data),
-  });
+  if (![8000, 8001, 8002].includes(desktop.port))
+    throw Error("Agent Trader 연결 포트를 확인하세요.");
+  const base = "http://127.0.0.1:" + desktop.port;
+  const opts = {
+    cache: "no-store",
+    redirect: "error",
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+  };
+  let res;
+  try {
+    const h = await fetch(base + "/health", {
+      ...opts,
+      signal: AbortSignal.timeout(6000),
+    });
+    const health = h.ok ? await h.json() : null;
+    if (
+      health?.instance_id !== desktop.instanceId ||
+      !judgeBackendIdentity(health, { expectedInstanceId: desktop.instanceId })
+        .ok
+    ) {
+      throw Error("identity");
+    }
+  } catch {
+    throw Error(
+      "실행 중인 모의투자 서버를 확인할 수 없습니다. 앱을 안전 종료한 뒤 다시 실행하세요.",
+    );
+  }
+  try {
+    res = await fetch(base + "/api/rebound/mail/" + action, {
+      ...opts,
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Rebound-Instance": desktop.instanceId,
+      },
+      signal: AbortSignal.timeout(55000),
+      body: JSON.stringify(data),
+    });
+  } catch {
+    throw Error(
+      "메일 요청의 응답을 받지 못했습니다. 중복 발송 전에 전체메일을 확인하세요.",
+    );
+  }
+  const result = await res.json().catch(() => null);
+  if (res.status === 404)
+    throw Error(
+      "이전 버전 서버입니다. Agent Trader를 트레이에서 안전 종료하고 업데이트된 앱을 실행하세요.",
+    );
+  if (!res.ok || !result)
+    throw Error(
+      typeof result?.detail === "string"
+        ? result.detail
+        : "메일 연결을 확인하세요.",
+    );
+  return result;
 }
 export function reliable(p) {
   return (

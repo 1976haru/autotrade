@@ -17,13 +17,13 @@ def test_tauri_only(monkeypatch):
             m._desktop(request)
 
 
-def test_validate_before_prompt():
+def test_validate_before_connect():
     with pytest.raises(HTTPException):
-        m.connect(m.Connect(address="a@naver.com,other@naver.com"))
+        m._connect("a@naver.com,other@naver.com","fake")
 
 
 def test_denied_login_does_not_persist(monkeypatch):
-    monkeypatch.setattr(m, "_prompt", lambda _: "fake")
+    monkeypatch.setattr(m, "_read", lambda: None)
     monkeypatch.setattr(m, "_save", lambda *a: pytest.fail("unexpected write"))
 
     def reject(*args):
@@ -31,7 +31,7 @@ def test_denied_login_does_not_persist(monkeypatch):
 
     monkeypatch.setattr(m, "_send", reject)
     with pytest.raises(HTTPException):
-        m.connect(m.Connect(address="example@naver.com"))
+        m._connect("example@naver.com", "fake")
 
 
 def test_starttls_before_login_and_only_self(monkeypatch):
@@ -52,7 +52,7 @@ def test_starttls_before_login_and_only_self(monkeypatch):
             events.append("tls")
 
         def login(self, user, pw):
-            assert user == "example"
+            assert user == "example@naver.com"
             events.append("login")
 
         def send_message(self, msg):
@@ -67,3 +67,52 @@ def test_starttls_before_login_and_only_self(monkeypatch):
 def test_stale_report_blocked():
     with pytest.raises(HTTPException):
         m.send(m.Report(day="20000101", mode="마감 후", text="자료"))
+
+
+def test_self_test_and_optional_inbox_check(monkeypatch):
+    saved = []
+    monkeypatch.setattr(m, "_last_test", None)
+    monkeypatch.setattr(m, "_read", lambda: saved[-1] if saved else None)
+    monkeypatch.setattr(m, "_save", lambda u, p: saved.append((u, p)))
+    monkeypatch.setattr(m, "_send", lambda *args: "<id@naver.com>")
+    info = m._connect("example@naver.com", " demo value ")
+    assert info["code"].startswith("AT-")
+    assert "demovalue" not in str(info) and saved[0][1] == "demovalue"
+    assert m.status()["code"] == info["code"]
+    assert m.retest()["code"] != info["code"]
+
+    class Inbox:
+        def __init__(self, host, port, **kw):
+            assert host == "imap.naver.com" and port == 993
+            assert kw["ssl_context"].check_hostname
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def login(self, user, pw):
+            assert (user, pw) == saved[0]
+
+        def select(self, folder, readonly):
+            assert folder == "INBOX" and readonly
+            return ("OK", [])
+
+        def uid(self, *args):
+            assert args == ("SEARCH", None, "HEADER", "Message-ID", '"<id@naver.com>"')
+            return "OK", [b"101"]
+
+    monkeypatch.setattr(m.imaplib, "IMAP4_SSL", Inbox)
+    assert m.receipt()["found"] is True
+
+
+def test_no_password_in_validation_errors(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    app = FastAPI()
+    app.include_router(m.router)
+    app.dependency_overrides[m._desktop] = lambda: None
+    client = TestClient(app)
+    response = client.post("/rebound/mail/connect-inline", json={"address": "", "appPassword": "neverreturn"})
+    assert response.status_code == 400 and "neverreturn" not in response.text

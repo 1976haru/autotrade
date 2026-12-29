@@ -80,3 +80,54 @@
 .rb-panel .rb-setup button {
   margin: 6px;
 }
+.rb-panel .rb-line {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.rb-panel .rb-line label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.rb-panel .rb-line input {
+  box-sizing: border-box;
+  font-size: 14px;
+  font-weight: 400;
+  width: 235px;
+  padding: 10px;
+}
+.rb-panel .rb-line button {
+  margin: 0;
+  min-height: 42px;
+}
+.rb-panel .rb-line strong {
+  align-self: center;
+}
+.rb-panel .rb-outline {
+  background: transparent;
+  border: 1px solid var(--c-border, #c2ccce);
+  color: inherit;
+}
+.rb-panel .rb-bad,
+.rb-panel .rb-feedback:not(:empty),
+.rb-panel .rb-receipt {
+  border-left: 4px solid #128773;
+  padding: 10px 14px;
+  margin: 12px 0;
+  border-radius: 5px;
+  background: rgba(25, 165, 130, 0.08);
+}
+.rb-panel .rb-bad {
+  background: rgba(242, 115, 75, 0.12);
+  border-color: #da642b;
+}
+.rb-panel .rb-receipt {
+  font-size: 13px;
+  background: transparent;
+  border: 1px solid var(--c-border, #c2ccce);
+}
