@@ -2,7 +2,7 @@ name: Rebound Windows preview
 on:
   push:
     branches: ['feature/rebound-watch-v2']
-    paths: ['.github/workflows/rebound-windows.yml', 'frontend/src/rebound/**', 'backend/app/api/*rebound*.py']
+    paths: ['backend/requirements.txt', '.github/workflows/rebound-windows.yml', 'frontend/src/rebound/**', 'backend/app/api/*rebound*.py']
 permissions:
   contents: read
 jobs:
@@ -22,7 +22,14 @@ jobs:
       - name: Build local desktop package
         shell: pwsh
         run: |
-          ./scripts/build_windows_installer.ps1
+          npm --prefix frontend ci
+          if ($LASTEXITCODE -ne 0) { throw "frontend dependencies failed" }
+          ./scripts/build_backend_sidecar.ps1 -Clean
+          if ($LASTEXITCODE -ne 0) { throw "backend packaging failed" }
+          if (-not (Get-ChildItem src-tauri/binaries/autotrade-backend -Filter win32cred*.pyd -Recurse)) { throw "Missing Windows credentials extension" }
+          npx --yes @tauri-apps/cli@2 build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { throw "desktop packaging failed" }
+          Get-FileHash src-tauri/target/release/bundle/nsis/*-setup.exe -Algorithm SHA256 | Format-List
       - uses: actions/upload-artifact@v4
         with:
           name: Agent-Trader-Rebound-Windows
