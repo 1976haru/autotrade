@@ -59,9 +59,10 @@ def _read():
 
 def _save(user, pw):
     import win32cred
+    # CredWrite takes Unicode and encodes it internally. CredRead returns bytes.
     win32cred.CredWrite({"Type": win32cred.CRED_TYPE_GENERIC, "TargetName": _TARGET,
                          "Persist": win32cred.CRED_PERSIST_LOCAL_MACHINE, "UserName": user,
-                         "CredentialBlob": pw.encode("utf-16-le")}, 0)
+                         "CredentialBlob": pw}, 0)
 
 
 def _send(user, pw, subject, body):
@@ -158,11 +159,19 @@ def _connect(user, pw):
     if old and old[0] != user:
         raise HTTPException(409, "기존 메일 연결을 해제한 뒤 주소를 변경하세요.")
     code = _test(user, pw)
+    phase = "저장"
     try:
         _save(user, pw)
-    except Exception:
-        raise HTTPException(500, f"네이버 접수 완료 · {code} · Windows 자격 증명 저장에 실패했습니다. 기존 설정을 확인하세요.") from None
-    return _status((user,))
+        phase = "저장 확인"
+        saved = _read()
+        if saved != (user, pw):
+            raise ValueError("credential round trip failed")
+    except Exception as exc:
+        number = getattr(exc, "winerror", None)
+        detail = f" (오류 {number})" if isinstance(number, int) else ""
+        raise HTTPException(500, f"테스트 메일 접수 완료 · {code} · Windows 자격 증명 {phase} 실패{detail}. "
+                                 "자동 발송을 켜기 전에 메일 연결 상태를 확인하세요.") from None
+    return _status(saved)
 
 
 @router.post("/connect-inline")

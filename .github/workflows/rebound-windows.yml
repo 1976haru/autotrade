@@ -21,6 +21,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify Windows Credential Manager with a disposable test entry
+        working-directory: backend
+        shell: pwsh
+        run: |
+          python -m pip install --quiet "pywin32>=306" "fastapi>=0.115" "pydantic>=2.8" "pytest>=8"
+          if ($LASTEXITCODE -ne 0) { throw "Windows test dependencies failed" }
+          python -m pytest --noconftest -o "addopts=" -q -s tests/windows_rebound_credentials.py
+          if ($LASTEXITCODE -ne 0) { throw "Windows credential lifecycle failed" }
       - name: Build local desktop package
         shell: pwsh
         run: |

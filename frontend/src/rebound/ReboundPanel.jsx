@@ -265,7 +265,9 @@ function MailSetup({ cfg, valid, result, busy }) {
         if (name === "connect-inline" || name === "test") {
           setAddress("");
           setMessage(
-            "네이버 서버가 테스트 메일을 접수했습니다. 아래 ‘받은메일함 도착 확인’을 눌러 주세요.",
+            name === "connect-inline"
+              ? "네이버 서버가 테스트 메일을 접수했습니다. Windows에서 앱 비밀번호 저장을 확인했습니다."
+              : "네이버 서버가 테스트 메일을 접수했습니다. 아래 ‘받은메일함 도착 확인’을 눌러 주세요.",
           );
         } else if (name === "disconnect") {
           schedule(null);
@@ -297,7 +299,7 @@ function MailSetup({ cfg, valid, result, busy }) {
       </summary>
       {state?.connected ? (
         <div className="rb-line">
-          <strong>{state.mask} 연결됨</strong>
+          <strong>{state.mask} 연결됨 · 저장 확인</strong>
           <button type="button" disabled={active} onClick={() => act("test")}>
             테스트 다시 보내기
           </button>

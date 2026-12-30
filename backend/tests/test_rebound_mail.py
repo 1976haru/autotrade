@@ -116,3 +116,46 @@ def test_no_password_in_validation_errors(monkeypatch):
     client = TestClient(app)
     response = client.post("/rebound/mail/connect-inline", json={"address": "", "appPassword": "neverreturn"})
     assert response.status_code == 400 and "neverreturn" not in response.text
+
+
+def test_credential_api_uses_unicode_write_and_binary_read(monkeypatch):
+    import sys
+    items = {}
+
+    def write(data, flags):
+        assert data["Persist"] == 2 and flags == 0
+        assert isinstance(data["CredentialBlob"], str)
+        items[(data["TargetName"], data["Type"])] = {
+            "UserName": data["UserName"],
+            "CredentialBlob": data["CredentialBlob"].encode("utf-16-le"),
+        }
+
+    mock = SimpleNamespace(CRED_TYPE_GENERIC=1, CRED_PERSIST_LOCAL_MACHINE=2, CredWrite=write,
+                           CredRead=lambda key, kind, flags: items[(key, kind)])
+    monkeypatch.setitem(sys.modules, "win32cred", mock)
+    monkeypatch.setitem(sys.modules, "pywintypes", SimpleNamespace(error=OSError))
+    m._save("example@naver.com", "dummyValue")
+    assert m._read() == ("example@naver.com", "dummyValue")
+
+
+@pytest.mark.parametrize("failure", ["write", "missing", "mismatch"])
+def test_mail_accepted_but_unverified_storage(monkeypatch, failure):
+    sent = []
+    monkeypatch.setattr(m, "_last_test", None)
+    monkeypatch.setattr(m, "_send", lambda *args: sent.append(1) or "<test@naver.com>")
+    reads = iter([None, ("example@naver.com", "stale") if failure == "mismatch" else None])
+    monkeypatch.setattr(m, "_read", lambda: next(reads))
+
+    def save(*args):
+        if failure == "write":
+            error = OSError("private-test-value")
+            error.winerror = 5
+            raise error
+
+    monkeypatch.setattr(m, "_save", save)
+    with pytest.raises(HTTPException) as err:
+        m._connect("example@naver.com", "private-test-value")
+    detail = err.value.detail
+    assert sent == [1] and "접수 완료" in detail and "AT-" in detail
+    assert ("저장 실패 (오류 5)" if failure == "write" else "저장 확인 실패") in detail
+    assert all(x not in detail for x in ("private-test-value", "example@", "stale"))
