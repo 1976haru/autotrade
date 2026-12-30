@@ -185,7 +185,7 @@ export function ReboundPanel({ portfolio, inline = false }) {
       )}
       <p>
         비공식 네이버 시세 · 업종별 최대 2개 · 점수는 조건 일치도입니다. 이
-        기기의 마감 조회 이력 3회로 다음 거래일 09:10~10:30에 재점검합니다.
+        기기의 마감 조회 이력 3회로 다음 거래일 아침에 재점검합니다.
         점검할 기록이 없으면 장중 잠정치를 표시합니다.
       </p>
       <MailSetup
@@ -310,7 +310,7 @@ function MailSetup({ cfg, valid, result, busy }) {
       <summary>
         네이버 메일 · {stored ? "자동 발송 켜짐" : "자동 발송 꺼짐"}
       </summary>
-      <small>메일 설정 v3</small>
+      <small>메일 설정 v4</small>
       {state?.readError ? (
         <div>
           <p>
@@ -489,8 +489,10 @@ function MailSetup({ cfg, valid, result, busy }) {
         </p>
       )}
       <p>
-        PC와 앱이 실행 중일 때 16:40 마감 후보, 다음 거래일 09:10 재점검 결과를
-        발송합니다. 절전 중에는 발송되지 않습니다.
+        16:40부터 마감 시세를 확인하고 확정되면 한 번 발송합니다. 지연되면 21시
+        전까지 재확인합니다. 다음 거래일 재점검은 09:10부터 시작합니다
+        (2027년 1월 4일은 10:10부터). PC와 앱이 켜져 있어야 하며 절전 중에는
+        발송되지 않습니다.
       </p>
       {last && <small>이전 예약 기록 · {last}</small>}
     </details>

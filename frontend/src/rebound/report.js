@@ -1,12 +1,19 @@
 import { rules } from "./rules";
 const { kst_ } = rules({}, {});
+// KRX 2026 year-end notice (2026-12-17). A fresh same-day quote is
+// still required on every other weekday, including unscheduled closures.
+export function morningWindow(k) {
+  const start = k.day === "20270104" ? 610 : 550;
+  return k.min >= start && k.min <= 630;
+}
 export function due(now) {
   const k = kst_(now);
-  if (k.week === 0 || k.week === 6) return null;
+  if (k.week === 0 || k.week === 6 || ["20261231", "20270101"].includes(k.day))
+    return null;
   const mode =
-    k.min >= 550 && k.min <= 630
+    morningWindow(k)
       ? "아침 재점검"
-      : k.min >= 1000 && k.min < 1140
+      : k.min >= 1000 && k.min < 1260
         ? "마감 후"
         : "";
   return mode ? { id: k.day + mode, day: k.day, mode } : null;

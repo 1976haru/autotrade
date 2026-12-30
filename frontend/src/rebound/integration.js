@@ -4,7 +4,7 @@ import {
   judgeBackendIdentity,
 } from "../desktop/backendIdentity";
 import { rules } from "./rules";
-import { review, due, report } from "./report";
+import { review, due, report, morningWindow } from "./report";
 
 const planKey = "haru.rebound.plan.v3";
 const logKey = "haru.rebound.status.v3";
@@ -222,15 +222,20 @@ export async function collect(cfg, job) {
   const prior = historyBefore(k.day),
     last = prior.at(-1);
   const morning =
-    k.min >= 550 &&
-    k.min <= 630 &&
+    morningWindow(k) &&
     last?.picks.length > 0 &&
     last.day >= api.back_(k.day, 10);
-  if (
-    job &&
-    (job.day !== k.day || (job.mode === "아침 재점검" ? !morning : m.early))
-  )
-    throw Error("거래일 또는 마감 시세 확인 대기");
+  if (job && job.day !== k.day)
+    throw Error("조회 일자와 예약 일자가 달라 발송을 보류했습니다.");
+  if (job?.mode === "아침 재점검" && !morning)
+    throw Error("재점검할 직전 거래일 마감 자료가 없습니다.");
+  if (job?.mode === "마감 후" && m.early) {
+    const open = m.ready.filter((x) => x.marketStatus === "OPEN").length;
+    throw Error(
+      "미발송 · 마감 미확정 " + open +
+        "종목 · 21시 전까지 재확인 후 종료합니다. 이후에는 ‘지금 조회’ 후 ‘현재 결과 보내기’를 누르세요.",
+    );
+  }
   const codes = morning
     ? last.picks.map((x) => x.code)
     : Array.from(
