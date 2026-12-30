@@ -34,6 +34,8 @@ m._TARGET = sys.argv[1]
 assert m._read() == ('example@naver.com', 'fake-test-value')
 assert m.status()['connected']
 """, target], cwd=Path(__file__).resolve().parents[1], check=True, timeout=30)
+        updated = m._connect(None, "new-test-value", replace=True)
+        assert updated["connected"] and m._read() == ("example@naver.com", "new-test-value")
         m.disconnect()
         assert m._read() is None
         print("Windows native save, read in new process, and removal passed")

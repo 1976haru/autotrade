@@ -44,6 +44,15 @@ jobs:
           ./scripts/build_backend_sidecar.ps1 -Clean
           if ($LASTEXITCODE -ne 0) { throw "backend packaging failed" }
           if (-not (Get-ChildItem src-tauri/binaries/autotrade-backend -Filter win32cred*.pyd -Recurse)) { throw "Missing Windows credentials extension" }
+      - name: Check saved account in packaged Windows backend
+        working-directory: backend
+        shell: pwsh
+        run: |
+          python -m pytest --noconftest -o "addopts=" -q -s tests/windows_rebound_packaged.py
+          if ($LASTEXITCODE -ne 0) { throw "Frozen credential smoke test failed" }
+      - name: Bundle tested backend with desktop
+        shell: pwsh
+        run: |
           npx --yes @tauri-apps/cli@2 build --bundles nsis
           if ($LASTEXITCODE -ne 0) { throw "desktop packaging failed" }
           Get-FileHash src-tauri/target/release/bundle/nsis/*-setup.exe -Algorithm SHA256 | Format-List

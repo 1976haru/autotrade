@@ -43,6 +43,18 @@ class Report(BaseModel):
 
 
 def _read():
+    try:
+        return _load_windows_account()
+    except Exception as exc:
+        number = getattr(exc, "winerror", None)
+        detail = str(number) if isinstance(number, int) else (
+            "모듈" if isinstance(exc, ImportError) else "형식" if isinstance(exc, (UnicodeError, ValueError, TypeError))
+            else "저장소")
+        raise HTTPException(503, f"Windows 메일 정보 읽기 실패 [W-READ · {detail}]. "
+                                 "네이버 인증 전입니다. 저장된 메일 연결을 초기화한 뒤 다시 연결하세요.") from None
+
+
+def _load_windows_account():
     import win32cred
     import pywintypes
     try:
@@ -52,9 +64,10 @@ def _read():
             return None
         raise
     user = item["UserName"]
-    if not _ADDRESS.fullmatch(user):
-        raise HTTPException(409, "네이버 메일을 다시 연결하세요.")
-    return user, item["CredentialBlob"].decode("utf-16-le")
+    pw = item["CredentialBlob"].decode("utf-16-le")
+    if not _ADDRESS.fullmatch(user) or not pw or not pw.isascii() or not pw.isprintable():
+        raise ValueError("invalid stored account")
+    return user, pw
 
 
 def _save(user, pw):
@@ -131,22 +144,32 @@ def _exclusive():
     except HTTPException:
         raise
     except Exception:
-        raise HTTPException(500, "Windows 자격 증명 관리자 또는 메일 연결을 확인하세요.") from None
+        raise HTTPException(500, "메일 처리 중 오류 [M-APP]. 다시 보내기 전에 받은메일함을 확인하세요.") from None
     finally:
         _gate.release()
 
 
 def _status(result):
     code = _last_test[1] if result and _last_test and result[0] == _last_test[0] else None
-    return {"connected": bool(result), "mask": result[0][:2] + "***@naver.com" if result else "", "code": code}
+    return {"version": 3, "connected": bool(result), "mask": result[0][:2] + "***@naver.com" if result else "", "code": code}
 
 
 @router.post("/status")
 def status(_=Depends(_exclusive)):
-    return _status(_read())
+    try:
+        return _status(_read())
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        return {**_status(None), "readError": exc.detail}
 
 
-def _connect(user, pw):
+def _connect(user, pw, *, replace=False):
+    if replace:
+        current = _read()
+        if not current:
+            raise HTTPException(409, "저장된 연결이 없습니다. 주소와 앱 비밀번호를 다시 입력하세요.")
+        user = current[0]
     if not isinstance(user, str) or not isinstance(pw, str):
         raise HTTPException(400, "주소와 애플리케이션 비밀번호를 입력하세요.")
     user = user.strip().lower()
@@ -155,7 +178,7 @@ def _connect(user, pw):
         raise HTTPException(400, "본인 네이버 메일 주소를 확인하세요.")
     if not pw or len(pw) > 128 or not pw.isascii() or not pw.isprintable():
         raise HTTPException(400, "네이버 애플리케이션 비밀번호를 다시 입력하세요.")
-    old = _read()
+    old = current if replace else _read()
     if old and old[0] != user:
         raise HTTPException(409, "기존 메일 연결을 해제한 뒤 주소를 변경하세요.")
     code = _test(user, pw)
@@ -183,7 +206,8 @@ async def connect(request: Request, _=Depends(_exclusive)):
         raise HTTPException(400, "메일 입력 형식을 확인하세요.") from None
     if not isinstance(raw, dict):
         raise HTTPException(400, "메일 입력 형식을 확인하세요.")
-    return await run_in_threadpool(_connect, raw.get("address"), raw.pop("appPassword", None))
+    return await run_in_threadpool(_connect, raw.get("address"), raw.pop("appPassword", None),
+                                   replace=raw.get("replacePassword") is True)
 
 
 @router.post("/test")
@@ -217,8 +241,13 @@ def send(report: Report, _=Depends(_exclusive)):
 @router.post("/disconnect")
 def disconnect(_=Depends(_exclusive)):
     global _last_test
-    import win32cred
-    if _read():
+    # Remove only this app's entry, even if its contents can no longer be read.
+    try:
+        import win32cred
         win32cred.CredDelete(_TARGET, win32cred.CRED_TYPE_GENERIC, 0)
+    except Exception as exc:
+        if getattr(exc, "winerror", None) != 1168:
+            raise HTTPException(503, "이 PC에서 메일 연결을 해제하지 못했습니다 [W-DELETE]. "
+                                     "Windows 자격 증명 관리자에서 AgentTrader/Rebound/Naver/v1 항목을 확인하세요.") from None
     _last_test = None
     return _status(None)

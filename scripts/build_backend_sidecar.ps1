@@ -99,6 +99,8 @@ Write-Host "[3/5] pyinstaller build (--onedir; no runtime extraction)..." -Foreg
 # hidden-imports: FastAPI / uvicorn / alembic 의 plugin-style import 들이
 # PyInstaller static analyzer 에 잡히지 않아 명시 필요.
 $hiddenImports = @(
+    # pywintypes dynamically imports this when CredRead converts LastWritten.
+    "win32timezone",
     "uvicorn.logging",
     "uvicorn.loops.auto",
     "uvicorn.protocols.http.auto",

@@ -159,3 +159,42 @@ def test_mail_accepted_but_unverified_storage(monkeypatch, failure):
     assert sent == [1] and "접수 완료" in detail and "AT-" in detail
     assert ("저장 실패 (오류 5)" if failure == "write" else "저장 확인 실패") in detail
     assert all(x not in detail for x in ("private-test-value", "example@", "stale"))
+
+
+def test_update_uses_saved_address_only_after_acceptance(monkeypatch):
+    saved = [("example@naver.com", "initial")]
+    monkeypatch.setattr(m, "_last_test", None)
+    monkeypatch.setattr(m, "_read", lambda: saved[-1])
+    monkeypatch.setattr(m, "_save", lambda *pair: saved.append(pair))
+
+    def simulate(user, pw, *args):
+        assert user == "example@naver.com"
+        if pw == "invalid":
+            raise HTTPException(409, "인증 실패")
+        return "<demo@invalid>"
+
+    monkeypatch.setattr(m, "_send", simulate)
+    with pytest.raises(HTTPException):
+        m._connect(None, "invalid", replace=True)
+    assert len(saved) == 1
+    result = m._connect("other@naver.com", "new-value", replace=True)
+    assert result["connected"] and result["version"] == 3
+    assert saved[-1] == ("example@naver.com", "new-value")
+    assert "new-value" not in str(result)
+
+
+def test_recover_unreadable_storage_without_reading_it_again(monkeypatch):
+    import sys
+    deletes = []
+
+    def unloadable():
+        raise ModuleNotFoundError("sensitive unrelated detail")
+
+    monkeypatch.setattr(m, "_load_windows_account", unloadable)
+    monkeypatch.setattr(m, "_last_test", None)
+    mock = SimpleNamespace(CRED_TYPE_GENERIC=1, CredDelete=lambda *args: deletes.append(args))
+    monkeypatch.setitem(sys.modules, "win32cred", mock)
+    info = m.status()
+    assert not info["connected"] and "W-READ" in info["readError"]
+    assert "sensitive" not in str(info)
+    assert not m.disconnect()["connected"] and deletes == [(m._TARGET, 1, 0)]

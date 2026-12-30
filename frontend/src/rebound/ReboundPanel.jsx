@@ -200,6 +200,7 @@ export function ReboundPanel({ portfolio, inline = false }) {
 
 function MailSetup({ cfg, valid, result, busy }) {
   const [address, setAddress] = useState("");
+  const [editing, setEditing] = useState(false);
   const password = useRef(null);
   const [state, setState] = useState(null);
   const [pending, setPending] = useState("");
@@ -235,12 +236,13 @@ function MailSetup({ cfg, valid, result, busy }) {
       }
       let payload = {};
       if (name === "connect-inline") {
-        if (!/^[-a-z0-9._]{2,40}@naver\.com$/i.test(address.trim()))
+        if (!editing && !/^[-a-z0-9._]{2,40}@naver\.com$/i.test(address.trim()))
           throw Error("본인 네이버 주소를 입력하세요.");
         if (!password.current?.value.trim())
           throw Error("앱 비밀번호를 입력하세요.");
         payload = {
-          address: address.trim(),
+          address: editing ? undefined : address.trim(),
+          replacePassword: editing,
           appPassword: password.current.value,
         };
         password.current.value = "";
@@ -248,6 +250,10 @@ function MailSetup({ cfg, valid, result, busy }) {
         payload = report(result);
       }
       const data = await mail(name, payload);
+      if (name === "status" && data.version !== 3)
+        throw Error(
+          "이전 버전 서버입니다. 트레이에서 Agent Trader를 안전 종료한 뒤 다시 실행하세요.",
+        );
       if (name === "receipt") {
         setMessage(
           data.found
@@ -262,14 +268,20 @@ function MailSetup({ cfg, valid, result, busy }) {
         );
       } else {
         setState(data);
+        if (data.readError) {
+          setProblem(true);
+          setMessage(data.readError);
+        }
         if (name === "connect-inline" || name === "test") {
           setAddress("");
+          setEditing(false);
           setMessage(
             name === "connect-inline"
               ? "네이버 서버가 테스트 메일을 접수했습니다. Windows에서 앱 비밀번호 저장을 확인했습니다."
               : "네이버 서버가 테스트 메일을 접수했습니다. 아래 ‘받은메일함 도착 확인’을 눌러 주세요.",
           );
         } else if (name === "disconnect") {
+          setEditing(false);
           schedule(null);
           setMessage("이 PC에서 연결과 예약을 해제했습니다.");
         }
@@ -289,6 +301,7 @@ function MailSetup({ cfg, valid, result, busy }) {
       onToggle={(e) => {
         if (!e.currentTarget.open) {
           if (password.current) password.current.value = "";
+          setEditing(false);
           return;
         }
         if (!state && !active) act("status");
@@ -297,11 +310,35 @@ function MailSetup({ cfg, valid, result, busy }) {
       <summary>
         네이버 메일 · {stored ? "자동 발송 켜짐" : "자동 발송 꺼짐"}
       </summary>
-      {state?.connected ? (
+      <small>메일 설정 v3</small>
+      {state?.readError ? (
+        <div>
+          <p>
+            초기화하면 이 앱에 저장된 네이버 메일 연결과 발송 예약만 삭제됩니다.
+          </p>
+          <button
+            type="button"
+            disabled={active}
+            onClick={() => act("disconnect")}
+          >
+            저장된 메일 연결 초기화
+          </button>
+        </div>
+      ) : state?.connected && !editing ? (
         <div className="rb-line">
           <strong>{state.mask} 연결됨 · 저장 확인</strong>
           <button type="button" disabled={active} onClick={() => act("test")}>
             테스트 다시 보내기
+          </button>
+          <button
+            type="button"
+            disabled={active}
+            onClick={() => {
+              setMessage("");
+              setEditing(true);
+            }}
+          >
+            앱 비밀번호 변경
           </button>
           <button
             type="button"
@@ -321,24 +358,33 @@ function MailSetup({ cfg, valid, result, busy }) {
         </div>
       ) : (
         <>
-          <p>
-            네이버 2단계 인증과 IMAP/SMTP 사용을 켜세요. 이 화면에 네이버에서
-            발급받은 앱 비밀번호만 입력하세요. 로그인 비밀번호는 사용하지
-            마세요.
-          </p>
+          {editing ? (
+            <p>
+              {state.mask}에 새 앱 비밀번호로 테스트 메일을 보냅니다. 네이버가
+              접수하면 저장된 비밀번호를 교체합니다.
+            </p>
+          ) : (
+            <p>
+              네이버 2단계 인증과 IMAP/SMTP 사용을 켜세요. 이 화면에 네이버에서
+              발급받은 앱 비밀번호만 입력하세요. 로그인 비밀번호는 사용하지
+              마세요.
+            </p>
+          )}
           <div className="rb-line">
-            <label>
-              본인 네이버 주소
-              <input
-                aria-label="본인 네이버 주소"
-                type="email"
-                disabled={active}
-                placeholder="아이디@naver.com"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                autoComplete="off"
-              />
-            </label>
+            {!editing && (
+              <label>
+                본인 네이버 주소
+                <input
+                  aria-label="본인 네이버 주소"
+                  type="email"
+                  disabled={active}
+                  placeholder="아이디@naver.com"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  autoComplete="off"
+                />
+              </label>
+            )}
             <label>
               앱 비밀번호
               <input
@@ -362,8 +408,22 @@ function MailSetup({ cfg, valid, result, busy }) {
               disabled={active}
               onClick={() => act("connect-inline")}
             >
-              연결 및 테스트 발송
+              {editing ? "변경 및 테스트 발송" : "연결 및 테스트 발송"}
             </button>
+            {editing && (
+              <button
+                type="button"
+                className="rb-outline"
+                disabled={active}
+                onClick={() => {
+                  password.current.value = "";
+                  setMessage("");
+                  setEditing(false);
+                }}
+              >
+                취소
+              </button>
+            )}
           </div>
           <small>
             본인 주소로 한 통을 보내고 접수되면 Windows 자격 증명 관리자에
@@ -386,7 +446,7 @@ function MailSetup({ cfg, valid, result, busy }) {
                 : "네이버 연결 및 발송 처리 중…"
           : message}
       </div>
-      {state?.code && (
+      {state?.code && !editing && (
         <div className="rb-receipt">
           <b>최근 테스트 · {state.code}</b>
           <button
@@ -402,7 +462,7 @@ function MailSetup({ cfg, valid, result, busy }) {
           </div>
         </div>
       )}
-      {state?.connected && (
+      {state?.connected && !editing && (
         <button
           type="button"
           disabled={active || !valid || !!(stored && !changed)}
