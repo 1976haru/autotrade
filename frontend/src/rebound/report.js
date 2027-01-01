@@ -10,12 +10,11 @@ export function due(now) {
   const k = kst_(now);
   if (k.week === 0 || k.week === 6 || ["20261231", "20270101"].includes(k.day))
     return null;
-  const mode =
-    morningWindow(k)
-      ? "아침 재점검"
-      : k.min >= 1000 && k.min < 1260
-        ? "마감 후"
-        : "";
+  const mode = morningWindow(k)
+    ? "아침 재점검"
+    : k.min >= 1000 && k.min < 1260
+      ? "마감 후"
+      : "";
   return mode ? { id: k.day + mode, day: k.day, mode } : null;
 }
 export function review(k, m, am, history) {
@@ -64,11 +63,96 @@ export function review(k, m, am, history) {
       : "",
   };
 }
+const won = (n) => (Math.round(n * 100) / 100).toLocaleString("ko-KR") + "원";
+export function decision(x, morning) {
+  if (morning)
+    return x.reason
+      ? "신규 매수 보류 · " + x.reason
+      : "모의 진입 검토 · 시가 이탈 시 취소";
+  const grade = x.score < 70 ? "관찰" : "우선 재점검";
+  const defense = [
+    "시가와 전일 저가 미달",
+    "전일 저가 방어 · 시가 미달",
+    "시가 방어",
+  ][x.points[6] / 5];
+  return "신규 매수 보류 · " + grade + " · " + defense;
+}
+export function explanation(x) {
+  const p = x.points;
+  return [
+    "장중 범위 내 위치 " +
+      (x.loc * 100).toFixed(1) +
+      "% → " +
+      p[0] +
+      "/25 · 저점 회복 " +
+      x.up.toFixed(2) +
+      "% → " +
+      p[1] +
+      "/15",
+    "RSI " +
+      x.rsi.toFixed(1) +
+      " → " +
+      p[2] +
+      "/15 · 20일선 대비 " +
+      x.dist.toFixed(2) +
+      "% → " +
+      p[3] +
+      "/15",
+    "거래량 " +
+      x.vm.toFixed(2) +
+      "배 → " +
+      p[4] +
+      "/10 · 60일선 " +
+      (p[5] === 10 ? "95% 이상" : p[5] === 5 ? "90~95% 미만" : "90% 미만") +
+      " → " +
+      p[5] +
+      "/10",
+    "가격 방어 " +
+      p[6] +
+      "/10 · 시가 " +
+      won(x.o) +
+      " · 전일 저가 " +
+      won(x.priorLow),
+  ];
+}
+export function nextCheck(x) {
+  if (x.score < 70 && x.h * 100 >= x.c * 103)
+    return "전일 고가 회복 시 추격 제한에 걸려 다음 날은 관찰만 합니다.";
+  return (
+    "다음 거래일 · " +
+    won(x.c * 0.98) +
+    " < 시가 < " +
+    won(x.c * 1.02) +
+    " · 저가 > " +
+    won(x.l) +
+    "\n현재가가 시가와 " +
+    won(x.c) +
+    " 모두 초과" +
+    (x.score < 70 ? " · " + won(x.h) + " 이상" : "") +
+    " · " +
+    won(x.c * 1.03) +
+    " 미만"
+  );
+}
 export function report(r) {
   const rows = r.checks || r.picks;
   const lines = [
-    r.when + " · " + r.mode,
-    r.m.blocked ? "시장 약세로 보류" : "통과 " + r.picks.length + "개",
+    r.when +
+      " · " +
+      r.mode +
+      (rows.length === 1
+        ? " · " +
+          rows[0].name +
+          " " +
+          rows[0].score +
+          "점 · " +
+          decision(rows[0], !!r.checks)
+        : ""),
+    r.m.blocked
+      ? "시장 약세로 보류"
+      : (r.checks ? "모의 검토 " : "신규 매수 보류 · 관찰 ") +
+        r.picks.length +
+        "개",
     "대상 평균 " +
       r.m.mean.toFixed(2) +
       "% · 하락 " +
@@ -77,34 +161,29 @@ export function report(r) {
       r.m.ready.length +
       "개",
     r.info,
+    "관찰용 · 70점 미만은 전일 고가 회복까지 기다립니다. 시장 약세·시세 불일치 시 보류합니다.",
     "",
   ];
   for (const x of rows) {
     lines.push(
       x.name + " (" + x.code + ") · " + x.group + " · " + x.score + "점",
     );
-    if (r.checks)
-      lines.push(x.reason ? "보류 · " + x.reason : "재점검 통과", x.detail);
+    if (r.checks) lines.push(decision(x, true), x.detail);
     else
       lines.push(
-        "기준가 " +
-          x.c +
-          "원 · 저가 " +
-          x.l +
-          "원 · 저점 회복 " +
-          x.up.toFixed(2) +
-          "%",
+        decision(x, false),
+        ...explanation(x),
+        r.mode === "마감 후"
+          ? nextCheck(x)
+          : "장중 잠정 · 마감 후 다시 확인하세요.",
+        "기준가 " + won(x.c) + " · 저가 " + won(x.l) + " · 고가 " + won(x.h),
         "1일 " +
           x.d1.toFixed(2) +
           "% · 3일 " +
           x.d3.toFixed(2) +
           "% · 5일 " +
           x.d5.toFixed(2) +
-          "% · RSI " +
-          x.rsi.toFixed(1),
-        "거래량 " +
-          x.vm.toFixed(2) +
-          "배 · 대상 평균 대비 " +
+          "% · 대상 평균 대비 " +
           x.relative.toFixed(2) +
           "%p",
       );

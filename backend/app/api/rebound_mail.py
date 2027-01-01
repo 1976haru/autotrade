@@ -38,8 +38,8 @@ _last_test = None
 
 class Report(BaseModel):
     day: str = Field(pattern=r"^[0-9]{8}$")
-    mode: Literal["아침 재점검", "장중 잠정", "마감 후"]
-    text: str = Field(min_length=1, max_length=6000)
+    mode: Literal["아침 재점검", "장중 잠정", "마감 후", "배당 일정"]
+    text: str = Field(min_length=1, max_length=12000)
 
 
 def _read():
@@ -82,7 +82,8 @@ def _send(user, pw, subject, body):
     if not _ADDRESS.fullmatch(user):
         raise HTTPException(400, "본인 네이버 주소를 확인하세요.")
     msg = EmailMessage()
-    msg["Subject"] = "[Agent Trader 반등 후보] " + subject
+    prefix = "배당 일정" if subject.endswith(" 배당 일정") else "반등 후보"
+    msg["Subject"] = f"[Agent Trader {prefix}] " + subject
     msg["From"] = msg["To"] = user
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = f"<agenttrader-{secrets.token_hex(16)}@naver.com>"
@@ -251,3 +252,10 @@ def disconnect(_=Depends(_exclusive)):
                                      "Windows 자격 증명 관리자에서 AgentTrader/Rebound/Naver/v1 항목을 확인하세요.") from None
     _last_test = None
     return _status(None)
+
+
+@router.post("/dividends")
+async def dividends():
+    from .rebound_dividend import calendar
+    from .routes_rebound import CODES
+    return await calendar(dt.datetime.now(_tz).date(), CODES)

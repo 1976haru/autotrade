@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { tick } from "./integration";
+import { dividendTick } from "./dividends";
+import { tick, plan, mail, previous } from "./integration";
 export function ReboundClock({ portfolio }) {
   const latest = useRef(portfolio);
   useEffect(() => {
@@ -7,7 +8,7 @@ export function ReboundClock({ portfolio }) {
   }, [portfolio]);
   useEffect(() => {
     const run = () => {
-      void tick(latest.current);
+      void tick(latest.current).then(() => dividendTick(plan, mail, previous));
     };
     const first = setTimeout(run, 12000),
       interval = setInterval(run, 45000);

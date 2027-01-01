@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import {
   mail,
+  previous,
   collect,
   plan,
   schedule,
@@ -8,7 +9,8 @@ import {
   reliable as hasPositions,
   owned,
 } from "./integration";
-import { report } from "./report";
+import { status, enabled, toggle, dividendReport } from "./dividends";
+import { report, decision, explanation, nextCheck } from "./report";
 import "./rebound.css";
 const percent = (n) => (n > 0 ? "+" : "") + n.toFixed(2) + "%";
 const money = (n) => n.toLocaleString("ko-KR") + "원";
@@ -135,12 +137,16 @@ export function ReboundPanel({ portfolio, inline = false }) {
                 </span>
                 {result.checks ? (
                   <p>
-                    {x.reason ? "보류 · " + x.reason : "재확인 통과"}
+                    {decision(x, true)}
                     <br />
                     {x.detail}
                   </p>
                 ) : (
                   <>
+                    <strong>{decision(x, false)}</strong>
+                    {result.mode === "마감 후" && (
+                      <p className="rb-check">{nextCheck(x)}</p>
+                    )}
                     <p>
                       {x.repeat ? "직전 기록에도 포함" : "직전 기록에 없음"} ·{" "}
                       {money(x.c)} 저가 {money(x.l)}
@@ -152,20 +158,10 @@ export function ReboundPanel({ portfolio, inline = false }) {
                       {percent(x.relative)}p
                     </p>
                     <details>
-                      <summary>점수 근거 보기</summary>RSI {x.rsi.toFixed(1)}
-                      20일선 대비 {percent(x.dist)} 거래량 {x.vm.toFixed(2)}
-                      배<br />
-                      {[
-                        "가격 위치",
-                        "저점 회복",
-                        "RSI",
-                        "이격",
-                        "거래량",
-                        "60일선",
-                        "가격 방어",
-                      ]
-                        .map((l, i) => l + " " + x.points[i])
-                        .join(" · ")}
+                      <summary>점수 근거 보기</summary>
+                      {explanation(x).map((line) => (
+                        <div key={line}>{line}</div>
+                      ))}
                     </details>
                   </>
                 )}
@@ -185,8 +181,8 @@ export function ReboundPanel({ portfolio, inline = false }) {
       )}
       <p>
         비공식 네이버 시세 · 업종별 최대 2개 · 점수는 조건 일치도입니다. 이
-        기기의 마감 조회 이력 3회로 다음 거래일 아침에 재점검합니다.
-        점검할 기록이 없으면 장중 잠정치를 표시합니다.
+        기기의 마감 조회 이력 3회로 다음 거래일 아침에 재점검합니다. 점검할
+        기록이 없으면 장중 잠정치를 표시합니다.
       </p>
       <MailSetup
         cfg={{ minimum, max, skip, exclude: manual }}
@@ -310,7 +306,7 @@ function MailSetup({ cfg, valid, result, busy }) {
       <summary>
         네이버 메일 · {stored ? "자동 발송 켜짐" : "자동 발송 꺼짐"}
       </summary>
-      <small>메일 설정 v4</small>
+      <small>메일 설정 v5</small>
       {state?.readError ? (
         <div>
           <p>
@@ -490,11 +486,126 @@ function MailSetup({ cfg, valid, result, busy }) {
       )}
       <p>
         16:40부터 마감 시세를 확인하고 확정되면 한 번 발송합니다. 지연되면 21시
-        전까지 재확인합니다. 다음 거래일 재점검은 09:10부터 시작합니다
-        (2027년 1월 4일은 10:10부터). PC와 앱이 켜져 있어야 하며 절전 중에는
-        발송되지 않습니다.
+        전까지 재확인합니다. 다음 거래일 재점검은 09:10부터 시작합니다 (2027년
+        1월 4일은 10:10부터). PC와 앱이 켜져 있어야 하며 절전 중에는 발송되지
+        않습니다.
       </p>
       {last && <small>이전 예약 기록 · {last}</small>}
+      <DividendSetup
+        stored={stored}
+        connected={state?.connected && !editing}
+        active={active}
+      />
     </details>
+  );
+}
+
+function DividendSetup({ stored, connected, active }) {
+  const [on, setOn] = useState(enabled);
+  const [log, setLog] = useState(status);
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    const refresh = () => {
+      setLog(status());
+      setOn(enabled());
+    };
+    window.addEventListener("rb-dividend", refresh);
+    return () => window.removeEventListener("rb-dividend", refresh);
+  }, []);
+  async function load(send) {
+    setBusy(true);
+    setMessage("");
+    setData(null);
+    try {
+      const result = await mail("dividends");
+      const payload = dividendReport(result, previous(result.day));
+      setData({ result, payload });
+      if (send) {
+        await mail("send", payload);
+        setMessage("네이버가 배당 일정 메일을 접수했습니다.");
+      }
+    } catch (e) {
+      setMessage(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="rb-receipt">
+      <strong>
+        배당 일정 · {stored && on ? "자동 발송 켜짐" : "자동 발송 꺼짐"}
+      </strong>
+      <p>
+        <label>
+          <input
+            type="checkbox"
+            checked={on}
+            onChange={(e) => toggle(e.target.checked)}
+          />{" "}
+          네이버 자동 발송에 배당 일정 포함
+        </label>
+      </p>
+      <p>
+        매수 마감 10~1거래일 전 · 거래일 08:30부터 21시 전까지 일정이 있으면
+        하루 한 통 보냅니다. 반등 점수·보유·제외 조건과 별도로 국내 보통주
+        현금배당 공시를 확인합니다.
+      </p>
+      <p>
+        공시 달력에 없는 일정은 빠질 수 있습니다. 매수 마감과 배당락일은
+        2027년까지의 휴장일을 반영한 추정치입니다.
+      </p>
+      <button
+        type="button"
+        disabled={busy || active}
+        onClick={() => load(false)}
+      >
+        {busy ? "공시 확인 중…" : "배당 일정 조회"}
+      </button>
+      {connected && (
+        <button
+          type="button"
+          className="rb-outline"
+          disabled={busy || active}
+          onClick={() => load(true)}
+        >
+          배당 메일 지금 보내기
+        </button>
+      )}
+      <div role="status">{message}</div>
+      {log && <small>배당 예약 기록 · {log}</small>}
+      {data && (
+        <div className="rb-dividend-list">
+          <p>
+            {data.result.rows.length}건 조회 ·{" "}
+            {data.result.partial ? "일부 자료 누락" : "수집 완료"} · 공시 불일치{" "}
+            {data.result.conflicts}건 제외
+          </p>
+          {data.result.rows.map((x) => (
+            <article key={x.code + x.record}>
+              <strong>
+                D-{x.days} {x.name} · {x.term || "구분 미확인"}
+              </strong>
+              <div>
+                매수 마감 {x.buy} · 배당락 {x.ex} · 기준일 {x.record}
+              </div>
+              <div>
+                {x.differential
+                  ? "차등배당 · 적용액 확인 필요"
+                  : x.term
+                    ? "1주당 세전 " + money(x.cash)
+                    : "원문 확인 필요"}{" "}
+                · 지급 예정 {x.payment || "미확인"}
+              </div>
+              <small>
+                공시 주소 · https://dart.fss.or.kr/dsaf001/main.do?rcpNo=
+                {x.filing}
+              </small>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

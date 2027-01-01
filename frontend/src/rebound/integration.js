@@ -212,7 +212,7 @@ export async function collect(cfg, job) {
     financials_: () => quality,
     disclosures_: () => ({
       flags: {},
-      note: "공시 자동 확인 꺼짐 · 기업 공시와 뉴스를 직접 확인하세요.",
+      note: "반등 관련 악재 자동 확인 꺼짐 · 기업 공시와 뉴스를 직접 확인하세요.",
     }),
   });
   const k = api.kst_(new Date(snapshot.at)),
@@ -232,7 +232,8 @@ export async function collect(cfg, job) {
   if (job?.mode === "마감 후" && m.early) {
     const open = m.ready.filter((x) => x.marketStatus === "OPEN").length;
     throw Error(
-      "미발송 · 마감 미확정 " + open +
+      "미발송 · 마감 미확정 " +
+        open +
         "종목 · 21시 전까지 재확인 후 종료합니다. 이후에는 ‘지금 조회’ 후 ‘현재 결과 보내기’를 누르세요.",
     );
   }
@@ -311,3 +312,5 @@ export async function collect(cfg, job) {
     m,
   };
 }
+
+export const previous = (day) => historyBefore(day).at(-1);

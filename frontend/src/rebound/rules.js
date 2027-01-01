@@ -132,6 +132,9 @@ IT서비스 018260 307950 064400
       d: b.d,
       c: b.c,
       l: b.l,
+      h: b.h,
+      o: b.o,
+      priorLow: tail(w, 2).l,
       d1,
       d3,
       d5,
@@ -404,7 +407,13 @@ IT서비스 018260 307950 064400
           " · 현재 " +
           won(t.c) +
           " · 전일 저가 " +
-          won(p.l);
+          won(p.l) +
+          " · 시가 " +
+          won(t.o) +
+          " · 장중 저가 " +
+          won(t.l) +
+          " · 전일 고가 " +
+          won(p.h);
         if (
           (x.c && !rec.early && Math.abs(pct(p.c, x.c)) > 0.11) ||
           !sameBase_(a, quote)
@@ -412,10 +421,14 @@ IT서비스 018260 307950 064400
           reason = "기준가 차이 · 권리락 등 확인";
         else if (m.blocked) reason = "시장 전반 약세";
         else if (dart.flags[x.code]) reason = "주요 공시";
-        else if (Math.abs(gap) >= 2) reason = "시가 갭 2% 이상";
+        else if (Math.abs(t.o - p.c) * 100 >= p.c * 2)
+          reason = "시가 갭 2% 이상";
         else if (t.l <= p.l) reason = "전일 저가 도달 또는 이탈";
         else if (t.c <= t.o) reason = "시가 회복 미확인";
-        else if (pct(t.c, p.c) >= 3) reason = "전일 대비 3% 이상 상승";
+        else if (t.c * 100 >= p.c * 103) reason = "전일 대비 3% 이상 상승";
+        else if (t.c <= p.c) reason = "전일 종가 회복 대기";
+        else if (x.score < 70 && t.c < p.h)
+          reason = "70점 미만 · 전일 고가 회복 대기";
       }
       checks.push({
         ...x,

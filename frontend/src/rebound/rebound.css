@@ -131,3 +131,16 @@
   background: transparent;
   border: 1px solid var(--c-border, #c2ccce);
 }
+.rb-panel .rb-dividend-list {
+  max-height: 350px;
+  overflow: auto;
+  user-select: text;
+}
+.rb-panel .rb-dividend-list article {
+  border-top: 1px solid var(--c-border, #ccd9dc);
+  padding: 10px 0;
+}
+.rb-panel .rb-check {
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+}
